@@ -322,32 +322,16 @@ public sealed class ShiftSwapService(AppDbContext db, CurrentUser currentUser)
             await EnsureNoAssignedBookingsAsync(swap.TargetUserId, toSched.WorkDate, toShift, ct);
         }
 
-        // Atomic swap: remove old 2 rows, SaveChanges, insert 2 swapped rows to avoid UNIQUE(UserId, WorkDate, ShiftId) collision
-        var fromBranch = fromSched.BranchId;
-        var fromRoster = fromSched.RosterId;
+        // In-place UserId swap preserves ScheduleId and avoids FK_ShiftSwapRequests_FromSchedule/ToSchedule conflict
         var fromDate = fromSched.WorkDate;
-        var fromShiftId = fromSched.ShiftId;
-        var toBranch = toSched.BranchId;
-        var toRoster = toSched.RosterId;
         var toDate = toSched.WorkDate;
-        var toShiftId = toSched.ShiftId;
-
-        db.WorkSchedules.RemoveRange(fromSched, toSched);
-        await db.SaveChangesAsync(ct);
+        if (fromSched.WorkDate != toSched.WorkDate || fromSched.ShiftId != toSched.ShiftId)
+        {
+            fromSched.UserId = swap.TargetUserId;
+            toSched.UserId = swap.RequesterUserId;
+        }
 
         var now = DateTime.Now;
-        var newForRequester = new WorkSchedule
-        {
-            BranchId = toBranch, RosterId = toRoster, UserId = swap.RequesterUserId,
-            WorkDate = toDate, ShiftId = toShiftId, CreatedAt = now
-        };
-        var newForTarget = new WorkSchedule
-        {
-            BranchId = fromBranch, RosterId = fromRoster, UserId = swap.TargetUserId,
-            WorkDate = fromDate, ShiftId = fromShiftId, CreatedAt = now
-        };
-        db.WorkSchedules.AddRange(newForRequester, newForTarget);
-
         swap.Status = "APPROVED";
         swap.ReviewedByUserId = currentUser.UserId;
 
