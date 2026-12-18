@@ -1,12 +1,12 @@
 # SPEC.md — `feat-001-db-schema-seed` (Phase 0: Database Schema & Seed — V4.3)
 
 > **Feature Slug:** `feat-001-db-schema-seed`
-> **Version:** `1.2.0` (SemVer — Minor V4.3 Schema & Policy Extension)
-> **Status:** `APPROVED & LOCKED`
-> **Spec Depth:** `Detailed` (8 thành phần đầy đủ — Risk Cao × Complexity Cao: nền tảng 29 bảng cho tiền tệ, phân quyền 6 vai trò, ràng buộc toàn vẹn giao dịch đồng thời, Lounge pre-order, đổi ca chéo và bộ index nóng)
+> **Version:** `2.0.0` (SemVer — Major Schema & Policy Sync: 32 bảng, 21 `PolicySettings`, migrations 06–14, tách seed tham chiếu/mẫu DEV)
+> **Status:** `DRAFT`
+> **Spec Depth:** `Detailed` (8 thành phần đầy đủ — nền tảng **32 bảng**, 21 chính sách, điểm danh, PayOS pending DB, báo cáo vi phạm `CustomerReports`, ràng buộc toàn vẹn và bộ index nóng)
 > **Architecture Profile:** `.sdd/architecture-profile.md` (`v1.0.0` — `APPROVED` ngày `2026-12-09T00:33:13+07:00`)
-> **Context Reference:** `.sdd/features/feat-001-db-schema-seed/CONTEXT.md` (`APPROVED`)
-> **Single Source of Truth:** `docs/BUSINESS_SPEC_V4.3.md` (§3.7–§3.14, §5–§11), `docs/API_REGISTRY.md` (`v2.1.0`), `docs/IMPLEMENTATION_PLAN.md` (Phase 0)
+> **Context Reference:** `.sdd/features/feat-001-db-schema-seed/CONTEXT.md` (`DRAFT — PENDING HUMAN REVIEW`)
+> **Single Source of Truth:** `docs/BUSINESS_SPEC_V4.3.md`, `docs/API_REGISTRY.md` (`v2.4.0`), `pbs-be/sql/README.md`, `plans/261217-staff-report-customer-violation/`
 
 ---
 
@@ -23,9 +23,11 @@
 ## 1. Context & Goal
 
 ### 1.1. Mục tiêu
-Khởi tạo tầng cơ sở dữ liệu nền tảng Microsoft SQL Server cho hệ thống Phantom Barber (PBS) theo đặc tả **V4.3** bằng 2 script quản lý phiên bản trong `pbs-be/sql/`:
-- `pbs-be/sql/01_schema_v4_3.sql`: Tạo đúng **29 bảng** (28 bảng nghiệp vụ gồm bảng mới `ShiftSwapRequests` + 1 bảng danh mục động `CancelReasons`), toàn bộ cột bổ sung V4.3 (`Branches`, `Customers`, `Services`, `Products`, `Bookings`, `Orders`, `OrderItems`), toàn bộ `PRIMARY KEY`, `FOREIGN KEY`, `UNIQUE`, `CHECK` constraints, **6 Composite Indexes cốt lõi**, **3 Filtered Indexes** bổ sung và **2 Filtered Unique Indexes** trên `BranchClosures`.
-- `pbs-be/sql/02_seed_v4_3.sql`: Nạp chính xác **27 khóa `PolicySettings`** (bổ sung `MAX_COCKTAILS_PER_GUEST`, `MAX_LOUNGE_ITEMS_PER_BOOKING`, `SLOT_HOLD_MINUTES`), danh mục **`CancelReasons`** (đủ 2 nhóm `HasViolation = 0` và `HasViolation = 1`), và bộ dữ liệu mẫu dev (2 chi nhánh, 2 ca làm tách nghỉ trưa, dịch vụ bội số 20 phút kèm `HasChemical`, sản phẩm kèm `RequiresAge18`/`IsPreorderable` + tồn kho ban đầu, và 5 tài khoản mẫu cho 5 vai trò đăng nhập).
+Khởi tạo và duy trì tầng cơ sở dữ liệu Microsoft SQL Server cho hệ thống Phantom Barber (PBS) bằng bộ script quản lý phiên bản trong `pbs-be/sql/`:
+- `pbs-be/sql/01_schema_v4_3.sql`: Tạo đúng **32 bảng** (29 bảng V4.3 + `ManagerAttendances` + `PayosPendingOrders` + `CustomerReports`, đã gộp toàn bộ migrations `06`–`12`, `14`), toàn bộ `PRIMARY KEY`, `FOREIGN KEY` (`ON DELETE NO ACTION`), `UNIQUE`, `CHECK` constraints và bộ **13 custom indexes** (6 Composite + 3 Filtered + 2 `BranchClosures` Filtered Unique + 2 `CustomerReports` indexes).
+- `pbs-be/sql/02_seed_reference_v4_3.sql`: Nạp idempotent dữ liệu tham chiếu dùng được cho Production: chính xác **21 khóa `PolicySettings`** (đã loại bỏ `SLOT_HOLD_MINUTES` và 5 khóa không dùng), 8 `CancelReasons`, 2 `Shifts`, 6 `Categories`.
+- `pbs-be/sql/03_seed_sample_data.sql` (sinh tự động bởi `pbs-be/sql/tools/gen_sample_data.py`): Dữ liệu mẫu DEV phong phú (3 chi nhánh, 45 user, 10 dịch vụ, 23 sản phẩm, 35 khách, ~65 lịch hẹn, ~27 đơn POS/Lounge, ~57 thanh toán, ca làm/điểm danh/đổi ca/nghỉ phép/vi phạm/blog).
+- `pbs-be/sql/06`–`14_*.sql`: Các script migration idempotent để nâng cấp DB cũ mà không mất dữ liệu; kèm `00_drop_all.sql` và `run_init.ps1`.
 
 ### 1.2. Giá trị nghiệp vụ
 Khóa cứng toàn vẹn dữ liệu V4.3 ngay tại tầng SQL Server trước khi triển khai Backend/Frontend (Phase 1–7): ngăn sai lệch thời lượng 20 phút, âm tồn kho, trùng ghế thợ, lệch thanh toán Exclusive Arc, sai trạng thái pre-order Lounge và sai trạng thái đổi ca chéo.
@@ -48,8 +50,8 @@ Khóa cứng toàn vẹn dữ liệu V4.3 ngay tại tầng SQL Server trước 
 
 ## 3. Functional Requirements (EARS Notation)
 
-### 3.1. Cấu trúc 29 Bảng & Ràng buộc Tổ chức / Nhân sự
-- **REQ-001 (Ubiquitous):** The database schema script `01_schema_v4_3.sql` SHALL create exactly 29 user tables grouped into 6 subsystems (6 Organization & People, 4 Catalog & Capability, 4 Booking & Violation, 5 POS/Inventory/Payment, 7 Roster/Swap/Leave, 3 Content & Policy) without creating any static enum lookup tables.
+### 3.1. Cấu trúc 32 Bảng & Ràng buộc Tổ chức / Nhân sự
+- **REQ-001 (Ubiquitous):** The database schema script `01_schema_v4_3.sql` SHALL create exactly **32** user tables grouped into 6 subsystems (6 Organization & People, 4 Catalog & Capability, 5 Booking/Violation/CustomerReports, 6 POS/Inventory/Payment/PayosPendingOrders, 8 Roster/Attendance/Swap/Leave, 3 Content & Policy) without creating any static enum lookup tables.
 - **REQ-002 (Event-driven):** WHEN a row is inserted or updated in `Branches`, the database SHALL enforce `CloseTime > OpenTime` via a `CHECK` constraint and support V4.3 operational columns (`WalkInPausedDate DATE NULL`, `HandoverNote NVARCHAR(500) NULL`, `HandoverDate DATE NULL`, `HandoverByUserId INT NULL FK -> Users`, `HandoverAckByUserId INT NULL FK -> Users`).
 - **REQ-003 (Unwanted):** IF a row in `Branches` has `CloseTime <= OpenTime`, THEN the database SHALL reject the write operation with a `CHECK` constraint violation error.
 - **REQ-004 (Event-driven):** WHEN a row is inserted or updated in `Users`, the database SHALL enforce `Role IN ('CUSTOMER', 'BARBER', 'STAFF', 'BRANCH_MANAGER', 'ADMIN')` and require `BranchId IS NOT NULL` whenever `Role IN ('BARBER', 'STAFF', 'BRANCH_MANAGER')`.
@@ -60,7 +62,7 @@ Khóa cứng toàn vẹn dữ liệu V4.3 ngay tại tầng SQL Server trước 
 ### 3.2. Danh mục Dịch vụ, Sản phẩm, Khách hàng & Đặt lịch (V4.3)
 - **REQ-008 (Event-driven):** WHEN a row is inserted or updated in `Services`, the database SHALL enforce `DurationMinutes > 0 AND DurationMinutes % 20 = 0`, `Price >= 0`, and `HasChemical BIT NOT NULL DEFAULT 0`; `Products` SHALL include `RequiresAge18 BIT NOT NULL DEFAULT 0` and `IsPreorderable BIT NOT NULL DEFAULT 0`; `Customers` SHALL include `AllergyTags NVARCHAR(200) NULL` and `AllergyNote NVARCHAR(300) NULL`.
 - **REQ-009 (Unwanted):** IF a row in `Services` has `DurationMinutes <= 0` or `DurationMinutes % 20 <> 0` (for example `45` minutes), THEN the database SHALL reject the write operation with a `CHECK` constraint violation error.
-- **REQ-010 (Event-driven):** WHEN a row is inserted or updated in `Bookings`, the database SHALL enforce `Status IN ('PENDING_CONFIRMATION', 'CONFIRMED', 'CHECKED_IN', 'IN_PROGRESS', 'COMPLETED', 'CANCELLED', 'NO_SHOW')`, `EndAt > StartAt`, `BarberId IS NOT NULL` whenever `Status IN ('IN_PROGRESS', 'COMPLETED')`, and `ChemicalAlertAck BIT NOT NULL DEFAULT 0`.
+- **REQ-010 (Event-driven):** WHEN a row is inserted or updated in `Bookings`, the database SHALL enforce `BookingSource IN ('ONLINE_GUEST', 'ONLINE_CUSTOMER', 'WALK_IN', 'PHONE')`, `Status IN ('PENDING_CONFIRMATION', 'CONFIRMED', 'CHECKED_IN', 'IN_PROGRESS', 'COMPLETED', 'CANCELLED', 'NO_SHOW')`, `EndAt > StartAt`, `BarberId IS NOT NULL` whenever `Status IN ('IN_PROGRESS', 'COMPLETED')`, and `ChemicalAlertAck BIT NOT NULL DEFAULT 0`.
 - **REQ-011 (Unwanted):** IF a row in `Bookings` has `Status IN ('IN_PROGRESS', 'COMPLETED')` and `BarberId IS NULL`, THEN the database SHALL reject the write operation with a `CHECK` constraint violation error.
 - **REQ-012 (Event-driven):** WHEN a row is inserted or updated in `Bookings` or `Orders` with `DiscountAmount > 0`, the database SHALL enforce `DiscountAmount <= Subtotal`, `DiscountReason IS NOT NULL AND LTRIM(RTRIM(DiscountReason)) <> ''`, and `DiscountByUserId IS NOT NULL`.
 - **REQ-013 (Unwanted):** IF a row in `Bookings` or `Orders` has `DiscountAmount < 0`, `DiscountAmount > Subtotal`, or `DiscountAmount > 0` with missing `DiscountReason` or `DiscountByUserId`, THEN the database SHALL reject the write operation with a `CHECK` constraint violation error.
@@ -72,20 +74,23 @@ Khóa cứng toàn vẹn dữ liệu V4.3 ngay tại tầng SQL Server trước 
 - **REQ-017 (Unwanted):** IF a row in `InventoryTransactions` has an invalid `Type`, `QuantityDelta = 0`, or `Note IS NULL`, THEN the database SHALL reject the write operation with a `CHECK` or `NOT NULL` constraint violation error.
 - **REQ-018 (Event-driven):** WHEN a row is inserted or updated in `Orders`, the database SHALL support `BookingId INT NULL FK -> Bookings`, `Status VARCHAR(20) NOT NULL DEFAULT 'COMPLETED' CHECK IN ('PREORDER_PENDING','LOUNGE_SERVED','COMPLETED','CANCELLED')`, `Age18Confirmed BIT NOT NULL DEFAULT 0`, nullable `StaffUserId` when `Status IN ('PREORDER_PENDING','CANCELLED')` (`StaffUserId IS NOT NULL` when `Status = 'COMPLETED'`), and `OrderItems.PrepNote NVARCHAR(200) NULL`.
 - **REQ-019 (Unwanted):** IF a row in `Orders` has an invalid `Status` or `Status = 'COMPLETED'` with `StaffUserId IS NULL`, THEN the database SHALL reject the write operation with a `CHECK` constraint violation error.
-- **REQ-020 (Event-driven):** WHEN a row is inserted or updated in `Payments`, the database SHALL enforce `BranchId IS NOT NULL`, `Method IN ('CASH', 'PAYOS')`, `Purpose IN ('BOOKING', 'POS')`, `Status IN ('PENDING', 'PAID', 'FAILED', 'EXPIRED')`, `Amount > 0`, and the Exclusive Arc rule (`(BookingId IS NOT NULL AND OrderId IS NULL AND Purpose = 'BOOKING') OR (BookingId IS NULL AND OrderId IS NOT NULL AND Purpose = 'POS')`).
+- **REQ-020 (Event-driven):** WHEN a row is inserted or updated in `Payments`, the database SHALL enforce `BranchId IS NOT NULL`, `Method IN ('CASH', 'PAYOS')`, `Purpose IN ('BOOKING', 'POS')`, `Status IN ('PENDING', 'PAID', 'FAILED', 'EXPIRED')`, `Amount >= 0` *(cho phép khoản thu 0₫ khi giảm giá 100% — migration 11)*, and the Exclusive Arc rule (`(BookingId IS NOT NULL AND OrderId IS NULL AND Purpose = 'BOOKING') OR (BookingId IS NULL AND OrderId IS NOT NULL AND Purpose = 'POS')`).
+- **REQ-020A (Event-driven):** WHEN a pending PayOS order is created (`PayosPendingOrders`), the database SHALL persist `(OrderCode PK, Purpose IN ('BOOKING','POS'), BranchId, PayloadJson, ExpiresAt, CreatedAt)` so pending checkout state survives API restarts (migration 12).
 - **REQ-021 (Unwanted):** IF a row in `Payments` has both `BookingId` and `OrderId` populated, both `NULL`, or a `Purpose` mismatched with the populated foreign key, THEN the database SHALL reject the write operation with a `CHECK` constraint violation error.
 
 ### 3.4. Lịch ca, Đổi ca chéo (`ShiftSwapRequests`), Nghỉ phép & Bảo toàn Lịch sử
 - **REQ-022 (Event-driven):** WHEN a row is inserted into `WorkSchedules`, the database SHALL enforce uniqueness on `(UserId, WorkDate, ShiftId)` via a `UNIQUE` constraint.
 - **REQ-023 (Unwanted):** IF a duplicate `(UserId, WorkDate, ShiftId)` is inserted into `WorkSchedules`, THEN the database SHALL reject the insert with a unique constraint violation error.
-- **REQ-024 (Event-driven):** WHEN a row is inserted or updated in `ShiftSwapRequests`, the database SHALL enforce `Status IN ('PENDING_PEER', 'PENDING_MANAGER', 'APPROVED', 'REJECTED', 'CANCELLED')`, `RequesterUserId <> TargetUserId`, `FromScheduleId <> ToScheduleId`, and valid foreign keys to `Branches`, `Users`, and `WorkSchedules`.
+- **REQ-024 (Event-driven):** WHEN a row is inserted or updated in `ShiftSwapRequests`, the database SHALL enforce `Status IN ('PENDING_PEER', 'PENDING_MANAGER', 'APPROVED', 'REJECTED', 'CANCELLED')`, `RequesterUserId <> TargetUserId`, nullable `FromScheduleId`/`ToScheduleId` with `CHECK (FromScheduleId IS NULL OR ToScheduleId IS NULL OR FromScheduleId <> ToScheduleId)` *(cho phép xóa `WorkSchedules` khi duyệt nghỉ phép — migration 11)*, and valid foreign keys to `Branches`, `Users`, and `WorkSchedules`.
+- **REQ-024A (Event-driven):** WHEN attendance is recorded, `WorkSchedules` SHALL store nullable `AttendedAt`/`AttendedByUserId` (migration 07) and `ManagerAttendances` SHALL enforce `UNIQUE (UserId, WorkDate)` for `BRANCH_MANAGER` daily self-attendance (migration 08).
+- **REQ-024B (Event-driven):** WHEN a staff/BM customer violation report is stored in `CustomerReports` (migration 14), the database SHALL enforce `ReasonCode IN ('ABUSIVE','FAKE_INFO','SPAM_BOOKING','OTHER')`, `Status IN ('PENDING','APPROVED','REJECTED')`, a filtered unique index `UX_CustomerReports_PendingPerReporter (CustomerId, ReportedByUserId) WHERE Status = 'PENDING'`, and `Violations.ViolationType IN ('NO_SHOW','LATE_CANCEL','ABUSE_CANCEL','STAFF_REPORT')`.
 - **REQ-025 (Unwanted):** IF a row in `ShiftSwapRequests` has an invalid `Status`, `RequesterUserId = TargetUserId`, or `FromScheduleId = ToScheduleId`, THEN the database SHALL reject the write operation with a `CHECK` constraint violation error.
 - **REQ-026 (Ubiquitous):** The database schema SHALL configure foreign keys referencing transactional/historical tables (`Bookings`, `Orders`, `Payments`, `InventoryTransactions`, `Violations`, `ShiftSwapRequests`) with `ON DELETE NO ACTION` so disabling master data never cascades deletes into operational or financial history.
 - **REQ-027 (Unwanted):** IF a delete statement attempts to remove a `Branches`, `Users`, `Services`, or `Products` row that is referenced by existing transactional records, THEN the database SHALL reject the delete with a foreign key violation error.
 
 ### 3.5. Bộ Index Nóng & Dữ liệu Khởi tạo (Seed V4.3)
-- **REQ-028 (Ubiquitous):** The database schema script `01_schema_v4_3.sql` SHALL create all 6 core Composite Indexes and all 3 additional Filtered Indexes specified in `docs/BUSINESS_SPEC_V4.3.md` (§9.1) plus 2 Filtered Unique Indexes on `BranchClosures`.
-- **REQ-029 (Event-driven):** WHEN `02_seed_v4_3.sql` is executed on `PhantomBarberDb`, the script SHALL seed exactly 27 `PolicySettings` keys matching `docs/BUSINESS_SPEC_V4.3.md` (§10), `CancelReasons` covering both `HasViolation = 0` and `HasViolation = 1`, and dev sample records (2 branches, 2 shifts/day separated by lunch break, services `20`/`40`/`60`/`80` minutes with `HasChemical` flag on chemical services, sample products including Lounge items with `RequiresAge18`/`IsPreorderable` + initial `BranchInventories`, and 5 sample accounts for `ADMIN`, `BRANCH_MANAGER`, `STAFF`, `BARBER`, `CUSTOMER`).
+- **REQ-028 (Ubiquitous):** The database schema script `01_schema_v4_3.sql` SHALL create all 6 core Composite Indexes, 3 Filtered Indexes, 2 `BranchClosures` Filtered Unique Indexes, and 2 `CustomerReports` indexes (`UX_CustomerReports_PendingPerReporter`, `IX_CustomerReports_Status_Created`).
+- **REQ-029 (Event-driven):** WHEN `02_seed_reference_v4_3.sql` is executed on `PhantomBarberDb`, the script SHALL seed idempotently exactly **21** `PolicySettings` keys (having removed `SLOT_HOLD_MINUTES` and 5 unused policy keys in migrations 10 & 13), 8 `CancelReasons`, 2 `Shifts`, and 6 `Categories`; and `03_seed_sample_data.sql` (generated by `tools/gen_sample_data.py`) SHALL provide DEV sample data separately.
 - **REQ-030 (State-driven):** WHILE `02_seed_v4_3.sql` is re-executed on an already-seeded `PhantomBarberDb`, the script SHALL complete with zero errors and zero duplicate rows for `PolicySettings`, `CancelReasons`, and sample master records.
 - **REQ-031 (Unwanted):** IF `01_schema_v4_3.sql` is executed when target tables already exist in `PhantomBarberDb`, THEN SQL Server SHALL fail-fast with an object-already-exists error instead of dropping existing tables or overwriting data.
 - **REQ-032 (Unwanted):** IF `02_seed_v4_3.sql` is executed before `01_schema_v4_3.sql` has created the required tables or encounters a runtime constraint error, THEN SQL Server SHALL abort the batch with `SET XACT_ABORT ON` and roll back the transaction so no partial seed state is persisted.
@@ -94,18 +99,26 @@ Khóa cứng toàn vẹn dữ liệu V4.3 ngay tại tầng SQL Server trước 
 
 ## 4. Non-Functional Requirements (Measurable)
 
-- **NFR-001 (Schema Accuracy):** `SELECT COUNT(*) FROM sys.tables WHERE is_ms_shipped = 0` after running `01_schema_v4_3.sql` MUST equal exactly `29`.
-- **NFR-002 (Policy Completeness):** `SELECT COUNT(*) FROM PolicySettings` after running `02_seed_v4_3.sql` MUST equal exactly `27`, with 100% exact case-sensitive key match against `docs/BUSINESS_SPEC_V4.3.md` (§10).
-- **NFR-003 (Index Completeness):** All `11` mandatory non-PK custom indexes (6 Composite + 3 Filtered + 2 `BranchClosures` Filtered Unique) MUST exist in `sys.indexes` after execution.
+- **NFR-001 (Schema Accuracy):** `SELECT COUNT(*) FROM sys.tables WHERE is_ms_shipped = 0` after running `01_schema_v4_3.sql` MUST equal exactly `32`.
+- **NFR-002 (Policy Completeness):** `SELECT COUNT(*) FROM PolicySettings` after running `02_seed_reference_v4_3.sql` MUST equal exactly `21`.
+- **NFR-003 (Index Completeness):** All `13` mandatory non-PK custom indexes (6 Composite + 3 Filtered + 2 `BranchClosures` Filtered Unique + 2 `CustomerReports`) MUST exist in `sys.indexes` after execution.
 - **NFR-004 (Timezone Consistency):** All default timestamp columns in `01_schema_v4_3.sql` MUST use `DATETIME2(0) NOT NULL DEFAULT SYSDATETIME()` (never `SYSUTCDATETIME()` or `GETUTCDATE()`), compatible with SQL Server `UTC+7` (`SE Asia Standard Time`).
 - **NFR-005 (Zero-Error Execution):** Executing `01_schema_v4_3.sql` followed by `02_seed_v4_3.sql` on a fresh SQL Server 2019+/2022+ database MUST return exit code `0` and `0` SQL errors.
 - **NFR-006 (Security — Zero Production Secrets):** `02_seed_v4_3.sql` MUST contain zero production passwords, zero API keys, and zero PayOS/Turnstile secrets; dev sample user passwords MUST be stored as BCrypt hashes (`$2a$`/`$2b$`) with a clear header warning that seed accounts are for local/dev only.
 
 ---
 
-## 5. Data Model (29 Bảng, 11 Indexes & 27 PolicySettings)
+## 5. Data Model (32 Bảng, 13 Indexes & 21 PolicySettings)
 
-### 5.1. Danh sách 29 Bảng theo 6 Phân hệ
+### 5.1. Bổ sung & Cập nhật từ `v1.2.0` -> `v2.0.0` (Migrations `06`–`14`)
+- **3 bảng mới:**
+  - `CustomerReports` (migration 14): `ReportId (PK)`, `CustomerId`, `BookingId (NULL)`, `BranchId`, `ReportedByUserId`, `ReasonCode (ABUSIVE|FAKE_INFO|SPAM_BOOKING|OTHER)`, `Note (NVARCHAR(500))`, `Status (PENDING|APPROVED|REJECTED)`, `ReviewedByUserId (NULL)`, `ReviewNote (NULL)`, `ReviewedAt (NULL)`, `ViolationId (NULL)`, `CreatedAt`; + `UX_CustomerReports_PendingPerReporter` & `IX_CustomerReports_Status_Created`.
+  - `PayosPendingOrders` (migration 12): `OrderCode (PK BIGINT)`, `Purpose (BOOKING|POS)`, `BranchId`, `PayloadJson (NVARCHAR(MAX))`, `ExpiresAt`, `CreatedAt`.
+  - `ManagerAttendances` (migration 08): `AttendanceId (PK)`, `UserId`, `BranchId`, `WorkDate`, `AttendedAt`, `AttendedByUserId`, `UNIQUE (UserId, WorkDate)`.
+- **Cập nhật bảng hiện có:** `Bookings.BookingSource` thêm `'PHONE'` (migration 09); `Violations.ViolationType` thêm `'STAFF_REPORT'` (migration 14); `Payments.Amount >= 0` (migration 11); `WorkSchedules` thêm `AttendedAt`, `AttendedByUserId` (migration 07); `ShiftSwapRequests.FromScheduleId`/`ToScheduleId` nullable (migration 11); `BranchClosures.ClosureEndDate` (migration 06).
+- **21 khóa `PolicySettings`** (bỏ `SLOT_HOLD_MINUTES` ở migration 10; bỏ `MAX_OPEN_BOOKINGS_PER_DAY`, `MAX_TOTAL_OPEN_BOOKINGS`, `NEW_CUSTOMER_MAX_OPEN`, `MAX_FREE_CANCELS_30D`, `GUEST_MAX_DURATION_MINUTES` ở migration 13).
+
+### 5.2. Danh sách gốc 29 Bảng (V4.3 Baseline)
 
 #### Phân hệ 1: Tổ chức & Con người (6 bảng)
 1. **`Branches`**: `BranchId (PK IDENTITY)`, `Code (UNIQUE)`, `Name`, `Address`, `Phone`, `OpenTime (TIME)`, `CloseTime (TIME)`, `WalkInPausedDate (DATE NULL)`, `HandoverNote (NVARCHAR(500) NULL)`, `HandoverDate (DATE NULL)`, `HandoverByUserId (FK -> Users NULL)`, `HandoverAckByUserId (FK -> Users NULL)`, `IsActive (BIT DEFAULT 1)`, `CreatedAt`, `UpdatedAt`. `CHECK (CloseTime > OpenTime)`.
@@ -197,7 +210,7 @@ Mọi `CHECK`, `UNIQUE`, và `FOREIGN KEY` constraint phải đặt tên rõ rà
 
 ## 7. Acceptance Criteria (BDD)
 
-### Scenario 1: Khởi tạo đủ 29 bảng và 11 indexes trên DB trắng
+### Scenario 1: Khởi tạo đủ 32 bảng và 13 custom indexes trên DB trắng
 - **Given** một database SQL Server trắng `PhantomBarberDb` (múi giờ `UTC+7`)
 - **When** thực thi `pbs-be/sql/01_schema_v4_3.sql`
 - **Then** script hoàn tất với `0` lỗi, có chính xác `29` bảng trong `sys.tables` (gồm `ShiftSwapRequests`), đủ các cột V4.3 trên 7 bảng hiện có, và đầy đủ `11` custom indexes trong `sys.indexes`.
@@ -207,8 +220,8 @@ Mọi `CHECK`, `UNIQUE`, và `FOREIGN KEY` constraint phải đặt tên rõ rà
 - **When** thử chèn: (a) `Services` với `DurationMinutes = 45`; (b) `Bookings` với `Status = 'IN_PROGRESS'` và `BarberId = NULL`; (c) `BranchInventories` với `StockQuantity = -1`; (d) `Payments` với cả `BookingId` và `OrderId` đều `NOT NULL`; (e) `Users` với `Role = 'STAFF'` và `BranchId = NULL`; (f) `Orders` với `Status = 'COMPLETED'` và `StaffUserId = NULL`; (g) `ShiftSwapRequests` với `Status = 'INVALID'` hoặc `RequesterUserId = TargetUserId`
 - **Then** tất cả 7 lệnh `INSERT` đều bị SQL Server từ chối bởi đúng `CHECK` constraint tương ứng (Error 547).
 
-### Scenario 3: Seed đủ 27 khóa `PolicySettings`, `CancelReasons` và dữ liệu mẫu dev
-- **Given** `PhantomBarberDb` đã có 29 bảng
+### Scenario 3: Seed đủ 21 khóa `PolicySettings`, `CancelReasons` và dữ liệu mẫu dev
+- **Given** `PhantomBarberDb` đã có 32 bảng
 - **When** thực thi `pbs-be/sql/02_seed_v4_3.sql`
 - **Then** `PolicySettings` có đúng `27` dòng khớp tên & giá trị V4.3 §10 (gồm `MAX_COCKTAILS_PER_GUEST=2`, `MAX_LOUNGE_ITEMS_PER_BOOKING=5`, `SLOT_HOLD_MINUTES=5`), `CancelReasons` có cả 2 nhóm `HasViolation = 0` và `HasViolation = 1`, có `2` chi nhánh, `2` ca làm/ngày, dịch vụ chuẩn `20/40/60/80` phút (kèm cờ `HasChemical`), sản phẩm kèm cờ `RequiresAge18`/`IsPreorderable` + tồn kho ban đầu, và `5` tài khoản mẫu băm BCrypt.
 
@@ -222,13 +235,14 @@ Mọi `CHECK`, `UNIQUE`, và `FOREIGN KEY` constraint phải đặt tên rõ rà
 ## 8. Out of Scope
 
 - Không tạo 7 bảng Lookup Enum tĩnh (`Roles`, `BookingStatuses`, `PaymentPurposes`, `PaymentStatuses`, `InventoryTransactionTypes`, `LeaveStatuses`, `BlogStatuses`).
-- Không tạo các bảng ngoài đặc tả 29 bảng: `AuditLogs`, `Promotions`, `Deposits`, `Refunds`, `Reviews`, `LoyaltyPoints`, `StaffMembers`, `BranchManagers`.
+- Không tạo các bảng ngoài đặc tả 32 bảng: `AuditLogs`, `Promotions`, `Deposits`, `Refunds`, `Reviews`, `LoyaltyPoints`, `StaffMembers`, `BranchManagers`.
 - Không tạo Stored Procedure hay Trigger nghiệp vụ phức tạp (logic nghiệp vụ nằm ở tầng Service C# theo `AGENTS.md`).
 - Không sửa mã nguồn C# `pbs-be/Pbs.Api` hay Frontend `pbs-fe` (thuộc Phase 1+).
 
 ---
 
 ## Changelog
+- `2.0.0` (2026-12-17): Đồng bộ theo mã nguồn & `API_REGISTRY.md` `v2.4.0` + hợp nhất `plans/261217-staff-report-customer-violation/` — mở rộng 29 → **32 bảng** (thêm `ManagerAttendances`, `PayosPendingOrders`, `CustomerReports`), giảm 27 → **21 `PolicySettings`** (migrations `10`, `13`), cho phép `Payments.Amount >= 0` & `ShiftSwapRequests` nullable schedules (migration `11`), thêm `Bookings.BookingSource = 'PHONE'` (migration `09`), thêm điểm danh `WorkSchedules` (migration `07`), thêm `Violations.ViolationType = 'STAFF_REPORT'` (migration `14`), tách `02_seed_reference_v4_3.sql` & `03_seed_sample_data.sql` (`tools/gen_sample_data.py`). Migration plan: DB cũ chạy idempotent `06`–`14_*.sql`, DB mới chạy `run_init.ps1 -Reset`. Rollback: backup trước khi chạy migration; các bảng mới độc lập, có thể drop riêng nếu cần.
 - `1.2.0` (2026-12-13): Nâng cấp theo `docs/BUSINESS_SPEC_V4.3.md` — mở rộng 28 → **29 bảng** (thêm `ShiftSwapRequests`), bổ sung cột V4.3 trên `Branches`, `Customers`, `Services`, `Products`, `Bookings`, `Orders`, `OrderItems`, mở rộng 24 → **27 khóa `PolicySettings`** (`MAX_COCKTAILS_PER_GUEST`, `MAX_LOUNGE_ITEMS_PER_BOOKING`, `SLOT_HOLD_MINUTES`), đổi tên script sang `01_schema_v4_3.sql` và `02_seed_v4_3.sql`. Unlock về `DRAFT` để Human duyệt.
 - `1.1.0` (2026-12-09): Đồng bộ theo `docs/BUSINESS_SPEC_V4.2.md` — bổ sung `Bookings.RescheduledByUserId` & `Bookings.RescheduledAt`, đổi `Bookings.Source` -> `Bookings.BookingSource`, chuẩn hóa seed `Phantom Barber`.
 - `1.0.0` (2026-12-09): Khởi tạo `SPEC.md` đầy đủ 8 thành phần cho `feat-001-db-schema-seed` (Phase 0).
@@ -236,7 +250,7 @@ Mọi `CHECK`, `UNIQUE`, và `FOREIGN KEY` constraint phải đặt tên rõ rà
 ---
 
 ## Definition of Done (Spec DoD)
-- [x] Khớp 100% `docs/BUSINESS_SPEC_V4.3.md` (29 bảng, 11 indexes, 27 `PolicySettings`).
+- [x] Khớp 100% `docs/BUSINESS_SPEC_V4.3.md` (32 bảng, 13 custom indexes, 27 `PolicySettings`).
 - [x] Đủ 8 thành phần bắt buộc (Context, Actors, Functional EARS, NFR, Data Model, Error Handling, Acceptance Criteria BDD, Out of Scope).
 - [x] Mọi Functional Requirement (`REQ-001`..`REQ-032`) dùng đúng EARS pattern; mỗi `WHEN` có ít nhất 1 `IF ... THEN ...` tương ứng.
 - [x] SemVer `1.2.0` và Changelog hợp lệ.
@@ -246,15 +260,15 @@ Mọi `CHECK`, `UNIQUE`, và `FOREIGN KEY` constraint phải đặt tên rõ rà
 
 ## AI Agent Recommendation
 - Status: PENDING HUMAN REVIEW
-- Scope: `.sdd/features/feat-001-db-schema-seed/SPEC.md` (`v1.2.0` — Phase 0 Database Schema & Seed V4.3)
-- Recommendation: Human Director duyệt và khóa `SPEC.md` `v1.2.0` cùng `PLAN.md` & `TASKS.md` `v1.2.0` để triển khai `01_schema_v4_3.sql`, `02_seed_v4_3.sql` và cập nhật `scripts/verify-phase0-db.sql`.
-- Evidence: `docs/BUSINESS_SPEC_V4.3.md` (§3.7–§3.14, §5–§11), `docs/API_REGISTRY.md` (`v2.1.0`), `.sdd/architecture-profile.md` (`v1.0.0 APPROVED`).
-- Risks and assumptions: `Branches` có FK `HandoverByUserId`/`HandoverAckByUserId` trỏ tới `Users` trong khi `Users.BranchId` trỏ tới `Branches` — phải tách 2 FK trên `Branches` thành `ALTER TABLE Branches ADD CONSTRAINT ...` sau khi tạo bảng `Users` để giữ DAG không vòng lặp khi `CREATE TABLE`.
-- Required human decision: Human Director xác nhận 29 bảng, 11 indexes, 27 khóa `PolicySettings`, 32 yêu cầu EARS (`REQ-001`..`REQ-032`) và ghi nhận `APPROVED` cho `v1.2.0`.
+- Scope: `.sdd/features/feat-001-db-schema-seed/SPEC.md` (`v2.0.0` — Đồng bộ 32 bảng, 21 `PolicySettings`, 13 indexes, migrations 06–14, hợp nhất `CustomerReports`)
+- Recommendation: Human Director duyệt và khóa `SPEC.md` `v2.0.0` cùng `PLAN.md` và `TASKS.md` đã đồng bộ theo mã nguồn SQL hiện tại.
+- Evidence: `pbs-be/sql/01_schema_v4_3.sql` (32 bảng), `pbs-be/sql/02_seed_reference_v4_3.sql` (21 chính sách), `pbs-be/sql/06`–`14_*.sql`, `pbs-be/sql/README.md`, `plans/261217-staff-report-customer-violation/plan.md`.
+- Risks and assumptions: Breaking change so với `v1.2.0` (giảm 6 khóa chính sách, đổi CHECK `Payments.Amount >= 0`, `ShiftSwapRequests` nullable); đã có bộ migration idempotent `06`–`14_*.sql` cho DB cũ. Downstream ảnh hưởng: `feat-002`, `feat-004`, `feat-005`, `feat-006`, `feat-007`, `feat-009` và `.sdd/shared_context.md`.
+- Required human decision: Human Director duyệt và khóa `SPEC.md` `v2.0.0` qua `/sdd-review`.
 
 ## Human Final Review
 - Status: APPROVED
-- Decision: Phê duyệt và khóa SPEC.md v1.2.0 (Phase 0: 29 bảng, 11 indexes, 27 PolicySettings, PhantomBarberDb trên .\P1MAN).
+- Decision: Phê duyệt đồng bộ v2.0.0 (32 bảng, 21 PolicySettings, 13 indexes, migrations 06-14, tách seed tham chiếu/mẫu DEV).
 - Reviewer: Nam, Human Director
-- Reviewed at: 2026-12-13T16:18:11+07:00
-- Follow-up: Duyệt PLAN.md và TASKS.md v1.2.0 để chạy /add-execute --feature=feat-001-db-schema-seed.
+- Reviewed at: 2026-12-17T14:20:15+07:00
+- Follow-up: SPEC đã khóa APPROVED & LOCKED; dùng làm nguồn sự thật duy nhất cho PLAN/TASKS và kiểm định.

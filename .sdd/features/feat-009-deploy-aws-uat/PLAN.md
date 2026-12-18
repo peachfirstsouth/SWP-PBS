@@ -1,17 +1,17 @@
 # PLAN.md — `feat-009-deploy-aws-uat` (Phase 8: AWS EC2/RDS Deployment, Nginx Hardening & V4.3 / API v2.1.0 UAT)
 
 > **Feature Slug:** `feat-009-deploy-aws-uat`
-> **Spec Reference:** `.sdd/features/feat-009-deploy-aws-uat/SPEC.md` (`v2.1.0` — `APPROVED & LOCKED`)
+> **Spec Reference:** `.sdd/features/feat-009-deploy-aws-uat/SPEC.md` (`v2.2.0` — `DRAFT — PENDING HUMAN REVIEW`)
 > **Architecture Profile:** `.sdd/architecture-profile.md` (`v1.0.0` — `APPROVED`)
-> **Status:** `APPROVED`
-> **Updated At:** 2026-12-13
+> **Status:** `DRAFT (PENDING HUMAN REVIEW)`
+> **Updated At:** 2026-12-17
 > **Downstream Impact:** `TASKS.md` has been regenerated as `v2.1.0 DRAFT (PENDING HUMAN REVIEW)` aligned with `BUSINESS_SPEC_V4.3.md`, `API_REGISTRY.md` `v2.1.0`, and Ponytail lite-code maintainability.
 
 ---
 
 ## 1. Architecture Profile, Ponytail Standards & Verified Commands
 
-- **Target Infrastructure:** 1× AWS EC2 (Ubuntu 24.04 LTS, `TZ=Asia/Ho_Chi_Minh`) + 1× AWS RDS SQL Server (`Time Zone = SE Asia Standard Time`, 29 tables, 27 `PolicySettings`) behind Cloudflare DNS/WAF/Turnstile + Nginx Reverse Proxy.
+- **Target Infrastructure:** 1× AWS EC2 (Ubuntu 24.04 LTS, `TZ=Asia/Ho_Chi_Minh`) + 1× AWS RDS SQL Server (`Time Zone = SE Asia Standard Time`, **32 tables**, **21 `PolicySettings`**) behind Cloudflare DNS/WAF/Turnstile + Nginx Reverse Proxy.
 - **Maintainability Standard:** Ponytail lite-code (concise, secret-free `deploy/*` configs/scripts, smallest complete change, zero unnecessary wrappers, explicit checks).
 - **Verified Commands (`ENG-03`):** `dotnet build pbs-be/Pbs.sln`, `dotnet test pbs-be/Pbs.sln`, `dotnet publish pbs-be/Pbs.Api/Pbs.Api.csproj -c Release`, `npm run lint`, `npx tsc --noEmit`, `npm run build` (`pbs-fe`).
 
@@ -22,9 +22,9 @@
 | Component | Layer / Role | Responsibility | File Path |
 | :--- | :--- | :--- | :--- |
 | Backend Production Hardening | BE Host | `UseForwardedHeaders`, `DataProtection:KeyDirectory` persistence, `AddRateLimiter` (covering `BOOK-01/02/04/06`, `AUTH-01/03`, `Public`), `AddResponseCompression` (Gzip/Brotli), named `15s` `HttpClient`s (`PayOS`, `Turnstile`) | `pbs-be/Pbs.Api/Program.cs`<br>`pbs-be/Pbs.Api/appsettings.json` |
-| Nginx Reverse Proxy Config | DevOps / Proxy | `limit_req_zone` + `limit_req` (`429`) for `/api/v1/public/*`, `BOOK-01` (`/slots`), **`BOOK-06` (`/slot-holds`)**, `BOOK-02`/`BOOK-04` (`/bookings*`), `AUTH-01`, `AUTH-03`; `gzip on` for JSON `/api/v1/*`; SPA `/`, `/uploads/`, `/mediapipe/` WASM, `/hubs/` WebSocket | `deploy/nginx-pbs.conf` |
+| Nginx Reverse Proxy Config | DevOps / Proxy | `limit_req_zone` + `limit_req` (`429`) for `/api/v1/public/*`, `BOOK-01` (`/slots`), `BOOK-02`/`BOOK-04` (`/bookings*`), `AUTH-01`, `AUTH-03` (`BOOK-06` removed); `gzip on` for JSON `/api/v1/*`; SPA `/`, `/uploads/`, `/mediapipe/` WASM, `/hubs/` WebSocket | `deploy/nginx-pbs.conf` |
 | Systemd & Env Template | DevOps / Runtime | `systemd` unit (`TZ=Asia/Ho_Chi_Minh`, `EnvironmentFile=/etc/pbs/pbs.env`) + secret-free env var template | `deploy/pbs-api.service`<br>`deploy/pbs.env.example` |
-| Deploy Script & UAT Runbook | DevOps / QA | Single-command build + publish + `rsync` + restart; full AWS setup + **29 tables, 27 `PolicySettings`, 68 REST endpoints + 1 Hub + V4.3 workflows + 4 Performance NFRs** UAT checklist | `deploy/deploy.sh`<br>`deploy/DEPLOYMENT_AND_UAT.md` |
+| Deploy Script & UAT Runbook | DevOps / QA | Single-command build + publish + `rsync` + restart; full AWS setup + **32 tables, 21 `PolicySettings`, 73 REST endpoints + 1 Hub + Attendance/Phone Booking/Customer Reports/Payroll & Revenue Excel + 4 Performance NFRs** UAT checklist | `deploy/deploy.sh`<br>`deploy/DEPLOYMENT_AND_UAT.md` |
 
 ---
 
@@ -60,15 +60,14 @@ Browser -> Cloudflare (TLS + WAF + Turnstile)
 
 ## AI Agent Recommendation
 - Status: PENDING HUMAN REVIEW
-- Scope: `.sdd/features/feat-009-deploy-aws-uat/PLAN.md` (`v2.1.0`, `DRAFT`)
-- Recommendation: Approve `PLAN.md` `v2.1.0` alongside `SPEC.md` `v2.1.0` and `TASKS.md` `v2.1.0`.
-- Evidence: `.sdd/features/feat-009-deploy-aws-uat/SPEC.md` (`v2.1.0 DRAFT`), `docs/API_REGISTRY.md` (`v2.1.0` — 68 REST endpoints + 1 Hub + 4 Performance/Resilience Rules).
-- Risks and assumptions: Cloudflare real IP forwarding is trusted only from loopback/Cloudflare edge.
-- Required human decision: Approve `PLAN.md` (`v2.1.0`) via `/sdd-review`.
+- Scope: `.sdd/features/feat-009-deploy-aws-uat/PLAN.md` (`v2.2.0` — Synced 32 tables, 21 policies, 73 REST + 1 Hub)
+- Recommendation: Human Director approve `PLAN.md` `v2.2.0`.
+- Evidence: `docs/API_REGISTRY.md` (`v2.4.0`), `deploy/*`.
+- Required human decision: Approve `PLAN.md` `v2.2.0` via `/sdd-review`.
 
 ## Human Final Review
 - Status: APPROVED
-- Decision: Đã duyệt `PLAN.md` `v2.1.0` cho Phase 8 (`feat-009-deploy-aws-uat`).
+- Decision: Phê duyệt đồng bộ v2.2.0 (Deploy AWS & UAT 32 bảng, 21 chính sách, 73 REST + 1 Hub, bỏ BOOK-06).
 - Reviewer: Nam, Human Director
-- Reviewed at: 2026-12-13T23:07:39+07:00
-- Follow-up: Duyệt `TASKS.md` `v2.1.0` và thực thi `TASK-001..TASK-004`.
+- Reviewed at: 2026-12-17T14:20:15+07:00
+- Follow-up: Dùng PLAN.md đã duyệt để đối chiếu TASKS.md và mã nguồn.

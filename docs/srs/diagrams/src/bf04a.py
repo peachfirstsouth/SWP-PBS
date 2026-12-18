@@ -13,7 +13,7 @@ def make():
     v.put("me", "decision", 1, 3, None, w=150, h=64, text="Method =\nCASH?")
     v.put("po", "process", 1, 3, 475, text="PAYOS: continue in\nBF-04b")
     v.put("pu", "decision", 1, 4, None, w=150, h=64, text="Purpose?")
-    v.put("bk", "process", 1, 5, None, w=310, h=76, text="BOOKING: insert Payments; status COMPLETED;\ncommission snapshot; close Lounge order;\ndeduct stock under UPDLOCK")
+    v.put("bk", "process", 1, 5, None, w=320, h=86, text="BOOKING: insert Payments; COMPLETED;\nCompletedBookingCount +1; commission;\nclose Lounge order; deduct stock (UPDLOCK)")
     v.put("pt", "process", 1, 5, 475, w=235, h=76, text="POS: deduct BranchInventories;\ninsert Orders, Payments")
     v.put("cm", "process", 1, 6, None, text="Commit; broadcast\nReceptionBoardChanged")
     v.put("rc", "data", 0, 7, None, text="Receipt shown;\nbooking COMPLETED")

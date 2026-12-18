@@ -1,12 +1,12 @@
 # TASKS.md — `feat-003-catalog-admin-styles` (Phase 2: Chain Catalog, Admin Management & Offline AI Face Scan — API v2.1 / V4.3)
 
 > **Feature Slug:** `feat-003-catalog-admin-styles`
-> **Version:** `2.1.0`
-> **Spec Reference:** `.sdd/features/feat-003-catalog-admin-styles/SPEC.md` (`v2.1.0` — `DRAFT — PENDING HUMAN REVIEW`)
-> **Plan Reference:** `.sdd/features/feat-003-catalog-admin-styles/PLAN.md` (`v2.1.0` — `DRAFT — PENDING HUMAN REVIEW`)
+> **Version:** `2.2.0`
+> **Spec Reference:** `.sdd/features/feat-003-catalog-admin-styles/SPEC.md` (`v2.2.0` — `DRAFT — PENDING HUMAN REVIEW`)
+> **Plan Reference:** `.sdd/features/feat-003-catalog-admin-styles/PLAN.md` (`v2.2.0` — `DRAFT — PENDING HUMAN REVIEW`)
 > **Architecture Profile:** `.sdd/architecture-profile.md` (`v1.0.0` — `APPROVED`)
 > **Status:** `DRAFT (PENDING HUMAN REVIEW)`
-> **Updated At:** 2026-12-13
+> **Updated At:** 2026-12-17
 
 ---
 
@@ -14,12 +14,12 @@
 
 | Task ID | Title | Layer / Binding | Dependencies (`blockedBy`) | Status |
 | :--- | :--- | :--- | :--- | :--- |
-| `TASK-001` | Static Image Upload (`CNT-05`) & Cached Public Catalog Backend (`CAT-01..06` V4.3) | BE Flat Slice (`.NET 8`, EF Core, `IMemoryCache`) | `[]` | `TODO` |
-| `TASK-002` | Admin Branches, Closures, Catalog & Cancel Reasons Upserts (`ADM-01..10`, `ADM-14`) | BE Flat Slice (`.NET 8`, EF Core DB Tx) | `[TASK-001]` | `TODO` |
-| `TASK-003` | Admin Shifts & Team/Barbers (`HR-01?view=shifts`, `ADM-11..13`) & `Phase2CatalogAdminTests.cs` | BE Flat Slice + `xUnit` | `[TASK-002]` | `TODO` |
-| `TASK-004` | FE Typed API Clients (`catalog`, `admin`, `content`) & Public Storefront Pages | FE API + UI (React 19, TS, CSS Modules, TanStack Query) | `[TASK-001]` | `TODO` |
-| `TASK-005` | Offline AI Face Scan (`/styles` with local `/mediapipe/` & Plan B) | FE Feature UI + Pure TS | `[TASK-004]` | `TODO` |
-| `TASK-006` | Admin Console CRUD (5 Ponytail Modules), Router/Menu & Full Verification Gate | FE Feature UI + Full Verification | `[TASK-003, TASK-004, TASK-005]` | `TODO` |
+| `TASK-001` | Static Image Upload (`CNT-05`) & Cached Public Catalog Backend (`CAT-01..06` — 21 policies) | BE Flat Slice (`.NET 8`, EF Core, `IMemoryCache`) | `[]` | `DONE` |
+| `TASK-002` | Admin Branches, Closures (date range), Catalog & Cancel Reasons Upserts (`ADM-01..10`, `ADM-14`) | BE Flat Slice (`.NET 8`, EF Core DB Tx) | `[TASK-001]` | `DONE` |
+| `TASK-003` | Admin Shifts & Team/Barbers (`HR-01?view=shifts`, `ADM-11..13`, single-ADMIN guard) & `Phase2CatalogAdminTests.cs` | BE Flat Slice + `xUnit` | `[TASK-002]` | `DONE` |
+| `TASK-004` | FE Typed API Clients (`catalog`, `admin`, `content`) & Public Storefront Pages | FE API + UI (React 19, TS, CSS Modules, TanStack Query) | `[TASK-001]` | `DONE` |
+| `TASK-005` | Offline AI Face Scan (`/styles` with local `/mediapipe/` & Plan B) | FE Feature UI + Pure TS | `[TASK-004]` | `DONE` |
+| `TASK-006` | Admin Console CRUD (5 Ponytail Modules), Router/Menu & Full Verification Gate | FE Feature UI + Full Verification | `[TASK-003, TASK-004, TASK-005]` | `DONE` |
 
 ---
 
@@ -146,14 +146,14 @@
 
 ## AI Agent Recommendation
 - Status: PENDING HUMAN REVIEW
-- Scope: `.sdd/features/feat-003-catalog-admin-styles/TASKS.md` (`v2.1.0` — 6 task thực thi Phase 2 V4.3)
-- Recommendation: Human Director phê duyệt `SPEC.md`, `PLAN.md`, và `TASKS.md` `v2.1.0` để chạy `/add-execute --feature=feat-003-catalog-admin-styles`.
-- Evidence: `.sdd/features/feat-003-catalog-admin-styles/SPEC.md` (`v2.1.0 DRAFT`), `.sdd/features/feat-003-catalog-admin-styles/PLAN.md` (`v2.1.0 DRAFT`), `docs/API_REGISTRY.md` (`v2.1.0`).
-- Required human decision: Phê duyệt `TASKS.md` `v2.1.0` qua `/sdd-review`.
+- Scope: `.sdd/features/feat-003-catalog-admin-styles/TASKS.md` (`v2.2.0` — Synced DONE status, 21 policies, `BranchClosures` date range)
+- Recommendation: Human Director approve `TASKS.md` `v2.2.0`.
+- Evidence: `pbs-be/Pbs.Tests/Phase2CatalogAdminTests.cs`, `docs/API_REGISTRY.md` (`v2.4.0`).
+- Required human decision: Approve `TASKS.md` `v2.2.0` via `/sdd-review`.
 
 ## Human Final Review
 - Status: APPROVED
-- Decision: Phê duyệt TASKS.md v2.1.0 (TASK-001..TASK-006) cho feat-003-catalog-admin-styles.
+- Decision: Phê duyệt đồng bộ v2.2.0 (CAT-01..06 21 chính sách, ADM-01..14, BranchClosures khoảng ngày, HR-01, CNT-05).
 - Reviewer: Nam, Human Director
-- Reviewed at: 2026-12-13T16:18:11+07:00
-- Follow-up: /add-execute --feature=feat-003-catalog-admin-styles
+- Reviewed at: 2026-12-17T14:20:15+07:00
+- Follow-up: Hoàn tất duyệt SDD; chạy /sdd-trace --diff khi cần kiểm tra truy vết.

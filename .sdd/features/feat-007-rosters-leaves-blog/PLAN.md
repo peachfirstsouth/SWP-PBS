@@ -1,10 +1,10 @@
 # PLAN.md — `feat-007-rosters-leaves-blog` (Phase 6: Weekly Rosters, Cross-Shift Swaps, Leaves, 2-Step Blog & Notifications)
 
 > **Feature Slug:** `feat-007-rosters-leaves-blog`
-> **Spec Reference:** `.sdd/features/feat-007-rosters-leaves-blog/SPEC.md` (`v2.1.0` — `APPROVED & LOCKED`)
+> **Spec Reference:** `.sdd/features/feat-007-rosters-leaves-blog/SPEC.md` (`v2.2.0` — `DRAFT — PENDING HUMAN REVIEW`)
 > **Architecture Profile:** `.sdd/architecture-profile.md` (`v1.0.0` — `APPROVED`)
-> **Status:** `APPROVED`
-> **Updated At:** 2026-12-13
+> **Status:** `DRAFT (PENDING HUMAN REVIEW)`
+> **Updated At:** 2026-12-17
 > **Downstream Impact:** `TASKS.md` has been regenerated as `v2.1.0 DRAFT (PENDING HUMAN REVIEW)` aligned with `BUSINESS_SPEC_V4.3.md`, `API_REGISTRY.md` `v2.1.0`, and Ponytail lite-code maintainability.
 
 ---
@@ -13,7 +13,7 @@
 
 - **BE:** `.NET 8 LTS` (`pbs-be/Pbs.Api`), EF Core (`AsNoTracking()` on reads, DB Transactions on `HR-03`, `HR-06`, `HR-08`), `IMemoryCache` eviction for `CAT-05..06` on `CNT-03`/`CNT-04`, Response Compression (Gzip/Brotli), `xUnit` (`Pbs.Tests/Phase6Tests.cs` — 1 focused test per non-trivial rule).
 - **FE:** React 19 + TypeScript + Vite (`pbs-fe`), pure CSS Modules ("The Dark Room"), TanStack Query, **Ponytail** (~400 lines/file, smallest complete change, zero unnecessary wrappers/abstractions, explicit validation & error handling).
-- **DB:** Existing `HalloBarberDb` (Phase 0 `feat-001` v2.1.0 — 29 tables including `ShiftSwapRequests`, 27 `PolicySettings`, zero new tables in Phase 6).
+- **DB:** Existing `PhantomBarberDb` (Phase 0 `feat-001` v2.1.0 — 29 tables including `ShiftSwapRequests`, 27 `PolicySettings`, zero new tables in Phase 6).
 - **Verified Commands (`ENG-03`):** `dotnet build pbs-be/Pbs.sln`, `dotnet test pbs-be/Pbs.sln`, `npm run lint`, `npx tsc --noEmit`, `npm run build` (`pbs-fe`).
 
 ---
@@ -22,13 +22,13 @@
 
 | Component | Layer / Role | Responsibility | File Path |
 | :--- | :--- | :--- | :--- |
-| Rosters & Swaps Slice | BE Feature Slice | `HR-01` (`?view=shifts\|weekly\|schedules\|swaps`), `HR-02`, `HR-03` (`REGISTER\|PUBLISH` in DB Tx), `HR-07` (`POST /hr/shift-swaps`), `HR-08` (`PATCH /hr/shift-swaps/{swapId}` with `PEER_ACCEPT\|PEER_REJECT\|CANCEL\|MANAGER_APPROVE\|MANAGER_REJECT` + overlap/lunch/assigned-booking guards in DB Tx) | `pbs-be/Pbs.Api/Features/Rosters/RosterDtos.cs`<br>`pbs-be/Pbs.Api/Features/Rosters/RosterService.cs`<br>`pbs-be/Pbs.Api/Features/Rosters/ShiftSwapService.cs`<br>`pbs-be/Pbs.Api/Features/Rosters/RostersController.cs` |
+| Rosters, Swaps & Attendance Slice | BE Feature Slice | `HR-01` (`?view=shifts\|weekly\|schedules\|swaps`, `schedules` includes `attendedAt`/`attendedByName`), `HR-02`, `HR-03`, `HR-07..08` (`SHIFT_ATTENDED` guard), **`HR-09` (today's `WorkSchedules` attendance, BM only)**, **`HR-10..11` (`ManagerAttendances` daily self-attendance)** | `pbs-be/Pbs.Api/Features/Rosters/RosterDtos.cs`<br>`pbs-be/Pbs.Api/Features/Rosters/RosterService.cs`<br>`pbs-be/Pbs.Api/Features/Rosters/ShiftSwapService.cs`<br>`pbs-be/Pbs.Api/Features/Rosters/RostersController.cs` |
 | Leaves Slice | BE Feature Slice | `HR-04`, `HR-05`, `HR-06` (`WITHDRAW\|REVIEW` with assigned-booking & capacity blocker in DB Tx) | `pbs-be/Pbs.Api/Features/Leaves/LeaveDtos.cs`<br>`pbs-be/Pbs.Api/Features/Leaves/LeaveService.cs`<br>`pbs-be/Pbs.Api/Features/Leaves/LeavesController.cs` |
 | Blog Manage Slice | BE Feature Slice | `CNT-01`, `CNT-02`, `CNT-03` (`UPDATE\|REVIEW` + `CAT-05..06` cache eviction), `CNT-04` (`DELETE` + cache eviction) | `pbs-be/Pbs.Api/Features/Blog/BlogManageDtos.cs`<br>`pbs-be/Pbs.Api/Features/Blog/BlogManageService.cs`<br>`pbs-be/Pbs.Api/Features/Blog/BlogManageController.cs` |
 | Notifications Slice | BE Feature Slice | `CNT-06`, `CNT-07` (`{ notificationId }` or `{ all: true }`) | `pbs-be/Pbs.Api/Features/Notifications/NotificationsService.cs`<br>`pbs-be/Pbs.Api/Features/Notifications/NotificationsController.cs` |
 | Host DI & Tests | BE Host + xUnit | Register `RosterService`, `ShiftSwapService`, `LeaveService`, `BlogManageService`, `NotificationsService` in `Program.cs`; `Phase6Tests.cs` (`AC-01..AC-04`) | `pbs-be/Pbs.Api/Program.cs`<br>`pbs-be/Pbs.Tests/Phase6Tests.cs` |
-| FE API Layer | FE API Boundary | `hrApi` (`// API_ID: HR-01..08`) & `contentApi` (`// API_ID: CNT-01..04`, `CNT-06..07`) | `pbs-fe/src/types/hr.ts`<br>`pbs-fe/src/api/hr.api.ts`<br>`pbs-fe/src/api/content.api.ts` |
-| FE UI (3 pairs + Notifications) | FE Feature UI + Nav | `/console/my-shifts` (+ Shift Swap request & peer response), `/console/rosters` (+ BM/Admin 1-click Swap approval), `/console/my-leaves`, `/console/leaves`, `/console/blog/write`, `/console/blog/approval`, `/console/notifications` (split CSS/hook/JSX, ~400 lines/file) | `pbs-fe/src/features/rosters/MyShiftsPage.tsx`<br>`pbs-fe/src/features/rosters/RosterManagePage.tsx`<br>`pbs-fe/src/features/leaves/MyLeavesPage.tsx`<br>`pbs-fe/src/features/leaves/LeaveApprovalPage.tsx`<br>`pbs-fe/src/features/blog-console/BlogWritePage.tsx`<br>`pbs-fe/src/features/blog-console/BlogApprovalPage.tsx`<br>`pbs-fe/src/features/notifications/NotificationsPage.tsx`<br>`pbs-fe/src/router.tsx`<br>`pbs-fe/src/layouts/Layouts.tsx` |
+| FE API Layer | FE API Boundary | `hrApi` (`// API_ID: HR-01..11`) & `contentApi` (`// API_ID: CNT-01..04`, `CNT-06..07`) | `pbs-fe/src/types/hr.ts`<br>`pbs-fe/src/api/hr.api.ts`<br>`pbs-fe/src/api/content.api.ts` |
+| FE UI (3 pairs + Attendance + Notifications) | FE Feature UI + Nav | `/console/my-shifts`, `/console/rosters`, **`/console/attendance` (`AttendancePage.tsx`)**, `/console/my-leaves`, `/console/leaves`, `/console/blog/write`, `/console/blog/approval`, `/console/notifications` | `pbs-fe/src/features/rosters/*`<br>`pbs-fe/src/features/attendance/AttendancePage.tsx`<br>`pbs-fe/src/features/leaves/*`<br>`pbs-fe/src/features/blog-console/*`<br>`pbs-fe/src/features/notifications/NotificationsPage.tsx`<br>`pbs-fe/src/router.tsx`<br>`pbs-fe/src/layouts/Layouts.tsx` |
 
 *(Note: Splitting `ShiftSwapService.cs` out of `RosterService.cs` keeps both services well under ~400 lines per Ponytail without introducing any extra abstraction or repository layer.)*
 
@@ -80,15 +80,14 @@ Blog & Notifications:
 
 ## AI Agent Recommendation
 - Status: PENDING HUMAN REVIEW
-- Scope: `.sdd/features/feat-007-rosters-leaves-blog/PLAN.md` (`v2.1.0`, `DRAFT`)
-- Recommendation: Approve `PLAN.md` `v2.1.0` alongside `SPEC.md` `v2.1.0` and `TASKS.md` `v2.1.0`.
-- Evidence: `.sdd/features/feat-007-rosters-leaves-blog/SPEC.md` (`v2.1.0 DRAFT`), `docs/API_REGISTRY.md` (`v2.1.0` — `HR-01..08`, `CNT-01..04`, `CNT-06..07`).
-- Risks and assumptions: `ShiftSwapService` stays in `Features/Rosters/` to respect Ponytail (~400 lines/file) with zero extra abstraction layers.
-- Required human decision: Approve `PLAN.md` (`v2.1.0`) via `/sdd-review`.
+- Scope: `.sdd/features/feat-007-rosters-leaves-blog/PLAN.md` (`v2.2.0` — Synced `HR-09..11` attendance + `AttendancePage.tsx`)
+- Recommendation: Human Director approve `PLAN.md` `v2.2.0`.
+- Evidence: `pbs-be/Pbs.Api/Features/Rosters/`, `pbs-fe/src/features/attendance/AttendancePage.tsx`, `docs/API_REGISTRY.md` (`v2.4.0`).
+- Required human decision: Approve `PLAN.md` `v2.2.0` via `/sdd-review`.
 
 ## Human Final Review
 - Status: APPROVED
-- Decision: Phê duyệt PLAN.md v2.1.0 cho Phase 6 (`feat-007-rosters-leaves-blog`).
+- Decision: Phê duyệt đồng bộ v2.2.0 (HR-01..11 điểm danh & ManagerAttendances, CNT-01..04, CNT-06..07).
 - Reviewer: Nam, Human Director
-- Reviewed at: 2026-12-13T21:41:14+07:00
-- Follow-up: Triển khai TASK-001..TASK-005 theo Architecture Profile v1.0.0.
+- Reviewed at: 2026-12-17T14:20:15+07:00
+- Follow-up: Dùng PLAN.md đã duyệt để đối chiếu TASKS.md và mã nguồn.

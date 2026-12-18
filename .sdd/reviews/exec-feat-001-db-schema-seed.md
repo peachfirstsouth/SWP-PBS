@@ -3,7 +3,7 @@
 > **Feature Slug:** `feat-001-db-schema-seed`
 > **Spec Version:** `1.2.0` (`APPROVED & LOCKED`)
 > **Executed At:** 2026-12-13T16:20:00+07:00
-> **Database:** `.\P1MAN / PhantomBarberDb` (`HalloBarberDb` cũ được giữ nguyên)
+> **Database:** `.\P1MAN / PhantomBarberDb` (`PhantomBarberDb` cũ được giữ nguyên)
 > **Verification Status:** `PASS`
 
 ---

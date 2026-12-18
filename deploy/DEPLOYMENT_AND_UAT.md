@@ -1,4 +1,4 @@
-# Hallo Barber (PBS) — AWS Production Deployment & V4.3 / API v2.1.0 UAT Runbook
+# Phantom Barber (PBS) — AWS Production Deployment & V4.3 / API v2.1.0 UAT Runbook
 
 Single-node production architecture: **1× AWS EC2 (Ubuntu 24.04 LTS, `Asia/Ho_Chi_Minh`) + 1× AWS RDS SQL Server (`SE Asia Standard Time`)** behind **Cloudflare (DNS + WAF + Turnstile + Origin Cert `Full (Strict)`)** and **Nginx**.
 
@@ -8,7 +8,7 @@ Single-node production architecture: **1× AWS EC2 (Ubuntu 24.04 LTS, `Asia/Ho_C
 
 1. Create RDS SQL Server instance inside a **Private VPC** (port `1433` open **only** to EC2 Security Group).
 2. **Mandatory Timezone Option:** Attach an Option Group with **`Time Zone = SE Asia Standard Time`** (`UTC+7`) so `SYSDATETIME()` matches EC2 `TZ=Asia/Ho_Chi_Minh`.
-3. Create database `HalloBarberDb` and execute the V4.3 scripts in order:
+3. Create database `PhantomBarberDb` and execute the V4.3 scripts in order:
    - `pbs-be/sql/01_schema_v4_3.sql`
    - `pbs-be/sql/02_seed_reference_v4_3.sql` (dữ liệu tham chiếu, an toàn cho Production)
    - (chỉ DEV/UAT) `pbs-be/sql/03_seed_sample_data.sql` — KHÔNG chạy trên Production

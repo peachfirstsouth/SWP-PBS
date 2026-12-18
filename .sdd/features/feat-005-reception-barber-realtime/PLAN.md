@@ -1,10 +1,10 @@
-# PLAN.md — `feat-005-reception-barber-realtime` (Phase 4: Reception Board, Lounge Queue, Chemical Alert, Early Pull-Up, Branch Ops, SignalR & Violations — API v2.1)
+# PLAN.md — `feat-005-reception-barber-realtime` (Phase 4: Reception Board, Lounge Queue, Chemical Alert, Early Pull-Up, Branch Ops, SignalR, Violations & Customer Reports — API v2.4)
 
 > **Feature Slug:** `feat-005-reception-barber-realtime`
-> **Spec Reference:** `.sdd/features/feat-005-reception-barber-realtime/SPEC.md` (`v2.1.0` — `DRAFT — PENDING HUMAN REVIEW`)
+> **Spec Reference:** `.sdd/features/feat-005-reception-barber-realtime/SPEC.md` (`v2.2.0` — `DRAFT — PENDING HUMAN REVIEW`)
 > **Architecture Profile:** `.sdd/architecture-profile.md` (`v1.0.0` — `APPROVED` on `2026-12-09T00:33:13+07:00`)
 > **Status:** `DRAFT (PENDING HUMAN REVIEW)`
-> **Updated At:** 2026-12-13
+> **Updated At:** 2026-12-17
 
 ---
 
@@ -14,7 +14,7 @@
 - **Approved Bindings Used:**
   - **BE:** `.NET 8 LTS` (`net8.0`), 1-project Feature Slice (`pbs-be/Pbs.Api`), EF Core (`Microsoft.EntityFrameworkCore.SqlServer`), SignalR in-memory (`/hubs/reception`), `BackgroundService` (`MinuteCronWorker`), `IMemoryCache`, `AddResponseCompression`, `PolicyService`, `xUnit` (`pbs-be/Pbs.Tests`).
   - **FE:** React 19 + TypeScript + Vite (`pbs-fe`), pure CSS Modules ("The Dark Room", zero transitions/animations), TanStack Query, `@microsoft/signalr`, Ponytail lite-code (~400 lines/file, smallest complete change, zero unnecessary wrappers).
-  - **DB:** Existing `HalloBarberDb` V4.3 (29 tables, zero new schema changes in Phase 4).
+  - **DB:** Existing `PhantomBarberDb` V4.3 (29 tables, zero new schema changes in Phase 4).
 - **Verified Commands (`ENG-03`):** `dotnet build pbs-be/Pbs.sln`, `dotnet test pbs-be/Pbs.sln`, `npm run lint`, `npx tsc --noEmit`, `npm run build` (`pbs-fe`).
 
 ---
@@ -55,9 +55,9 @@
 | :--- | :--- | :--- | :--- |
 | SignalR Hub & Cron | BE Realtime & Worker | `HUB-01` (`/hubs/reception`), `MinuteCronWorker` (60s), `BookingService` SignalR hookup | `pbs-be/Pbs.Api/Hubs/ReceptionHub.cs`<br>`pbs-be/Pbs.Api/Jobs/MinuteCronWorker.cs`<br>`pbs-be/Pbs.Api/Features/Bookings/BookingService.cs` |
 | Reception Slice | BE Feature Slice | `REC-01..07` DTOs, Query Service (Lounge, Chemical Alert, Early Pull-Up, Handover), Command Service (12-action `REC-05` + `REC-07` + `REC-04` pause check), Controller | `pbs-be/Pbs.Api/Features/Reception/ReceptionDtos.cs`<br>`pbs-be/Pbs.Api/Features/Reception/ReceptionQueryService.cs`<br>`pbs-be/Pbs.Api/Features/Reception/ReceptionService.cs`<br>`pbs-be/Pbs.Api/Features/Reception/ReceptionController.cs` |
-| Admin Violations | BE Feature Slice | `ADM-17..18` list + `EXCUSE`/`SET_BLOCK` | `pbs-be/Pbs.Api/Features/Admin/AdminViolationService.cs`<br>`pbs-be/Pbs.Api/Features/Admin/AdminViolationsController.cs` |
-| Host DI & Tests | BE Host + xUnit | Wire SignalR/Cron/Services in `Program.cs`; 1 focused test per non-trivial logic in `Phase4ReceptionTests.cs` | `pbs-be/Pbs.Api/Program.cs`<br>`pbs-be/Pbs.Tests/Phase4ReceptionTests.cs` |
-| FE API & SignalR | FE API Boundary | `reception.api.ts` (`REC-01..07`), `admin.api.ts` (`ADM-17..18`), `useSignalRReception.ts` (`HUB-01`) | `pbs-fe/src/types/reception.ts`<br>`pbs-fe/src/api/reception.api.ts`<br>`pbs-fe/src/hooks/useSignalRReception.ts`<br>`pbs-fe/src/types/admin.ts`<br>`pbs-fe/src/api/admin.api.ts` |
+| Admin Violations & Customer Reports | BE Feature Slice | `ADM-17..20`: list violations, `EXCUSE`/`SET_BLOCK`, `GET/PATCH /admin/customer-reports` (`APPROVE` -> `STAFF_REPORT` + optional `blockDays`, `REJECT` + mandatory `reviewNote`) | `pbs-be/Pbs.Api/Features/Admin/AdminViolationService.cs`<br>`pbs-be/Pbs.Api/Features/Admin/AdminViolationsController.cs` |
+| Host DI & Tests | BE Host + xUnit | Wire SignalR/Cron/Services in `Program.cs`; focused tests in `Phase4ReceptionTests.cs` & `Phase8CustomerReportTests.cs` (6 tests, incl. `NO_SHOW` snake_case) | `pbs-be/Pbs.Api/Program.cs`<br>`pbs-be/Pbs.Tests/Phase4ReceptionTests.cs`<br>`pbs-be/Pbs.Tests/Phase8CustomerReportTests.cs` |
+| FE API & SignalR | FE API Boundary | `reception.api.ts` (`REC-01..08`), `admin.api.ts` (`ADM-17..20`), `useSignalRReception.ts` (`HUB-01`) | `pbs-fe/src/types/reception.ts`<br>`pbs-fe/src/api/reception.api.ts`<br>`pbs-fe/src/hooks/useSignalRReception.ts`<br>`pbs-fe/src/types/admin.ts`<br>`pbs-fe/src/api/admin.api.ts` |
 | FE Reception Console | FE Feature UI | `/console/reception` (4 tabs, Lounge queue, Chemical Alert, Early Pull-Up, Handover, Pause Walk-in, modals) | `pbs-fe/src/features/reception/useReceptionPage.ts`<br>`pbs-fe/src/features/reception/ReceptionPage.tsx`<br>`pbs-fe/src/features/reception/ReceptionModals.tsx`<br>`pbs-fe/src/features/reception/ReceptionPage.module.css` |
 | FE Detail, Barber & Violations | FE Feature UI + Nav | `/console/bookings/:id`, `/console/barber/*`, `/console/admin/violations`, `router.tsx`, `Layouts.tsx` | `pbs-fe/src/features/console-booking/ConsoleBookingDetailPage.tsx`<br>`pbs-fe/src/features/console-booking/ConsoleBookingDetailPage.module.css`<br>`pbs-fe/src/features/barber/BarberSchedulePages.tsx`<br>`pbs-fe/src/features/barber/BarberSchedulePages.module.css`<br>`pbs-fe/src/features/admin/AdminViolationsPage.tsx`<br>`pbs-fe/src/router.tsx`<br>`pbs-fe/src/layouts/Layouts.tsx` |
 
@@ -85,14 +85,14 @@
 
 ## AI Agent Recommendation
 - Status: PENDING HUMAN REVIEW
-- Scope: `.sdd/features/feat-005-reception-barber-realtime/PLAN.md` (`v2.1.0` — Phase 4 Architecture Plan)
-- Recommendation: Human Director phê duyệt `SPEC.md`, `PLAN.md`, và `TASKS.md` `v2.1.0` để triển khai Phase 4.
-- Evidence: `.sdd/features/feat-005-reception-barber-realtime/SPEC.md` (`v2.1.0`), `docs/API_REGISTRY.md` (`v2.1.0`).
-- Required human decision: Phê duyệt `PLAN.md` `v2.1.0`.
+- Scope: `.sdd/features/feat-005-reception-barber-realtime/PLAN.md` (`v2.2.0` — Merged `plans/261217-staff-report-customer-violation/`, `REC-01..08`, `ADM-17..20`)
+- Recommendation: Human Director approve `PLAN.md` `v2.2.0`.
+- Evidence: `pbs-be/Pbs.Api/Features/Reception/`, `Features/Admin/AdminViolation*`, `Phase8CustomerReportTests.cs`, `plans/261217-staff-report-customer-violation/plan.md`.
+- Required human decision: Approve `PLAN.md` `v2.2.0` via `/sdd-review`.
 
 ## Human Final Review
 - Status: APPROVED
-- Decision: Phê duyệt PLAN.md v2.1.0 cho `feat-005-reception-barber-realtime` (Phase 4 — REC-01..07, HUB-01, ADM-17..18).
+- Decision: Phê duyệt đồng bộ v2.2.0 (REC-01..08, ADM-17..20, HUB-01, ghép plan báo cáo khách vi phạm STAFF_REPORT).
 - Reviewer: Nam, Human Director
-- Reviewed at: 2026-12-13T19:12:16+07:00
-- Follow-up: Thực thi `TASKS.md` (`TASK-001..TASK-005`).
+- Reviewed at: 2026-12-17T14:20:15+07:00
+- Follow-up: Dùng PLAN.md đã duyệt để đối chiếu TASKS.md và mã nguồn.

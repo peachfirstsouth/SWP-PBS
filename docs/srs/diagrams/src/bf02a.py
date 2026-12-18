@@ -20,7 +20,7 @@ def make():
     d.node("rejt", "text", cx=v.x(1, C2), cy=v.y(6) + 34, w=110, h=16, text="Rejected")
     v.put("setc", "process", 1, 7, M, text="Set CANCELLED;\ncancel pre-order")
     v.put("late", "decision", 1, 8, M, w=130, h=72, text="Late\ncancel?")
-    v.put("viol", "process", 1, 9, M, w=165, text="Insert LateCancel\nviolation (< 120 min)")
+    v.put("viol", "process", 1, 9, M, w=165, text="Insert LATE_CANCEL\nviolation (< 120 min)")
     v.put("commit", "process", 1, 10, M, text="Commit; broadcast\nBoardChanged")
     v.put("board", "data", 3, 10, 85, w=150, text="Reception board\nrefreshes")
     v.put("conf", "data", 1, 11, M, w=150, text="Cancellation\nconfirmed")

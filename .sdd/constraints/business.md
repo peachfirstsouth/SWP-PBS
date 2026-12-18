@@ -1,10 +1,13 @@
-# Business Constraints — Hallo Barber (PBS)
+# Business Constraints — Phantom Barber Shop (PBS V4.3)
 
-1. **Lưới thời gian 20 phút:** Thời lượng dịch vụ phải là bội số dương của `20` phút (`DurationMinutes > 0 AND DurationMinutes % 20 = 0`); thuật toán Pre-slotting & Anti-Fragmentation chống lỗ hổng `< MIN_SLOT_GAP_MINUTES (40p)` trừ dịch vụ lẻ `20p`.
-2. **Phân tầng Guest vs Customer:**
-   - `Guest`: Soft Lock (`PENDING_CONFIRMATION`), dùng HttpOnly Signed Cookie (`pbs_guest_token`), chặn chọn thợ `MASTER`, chặn tổng thời lượng `> GUEST_MAX_DURATION_MINUTES (60p)`, qua Cloudflare Turnstile + Rate Limit.
-   - `Customer`: Toàn quyền chọn `MASTER` và gói `> 60p`, kiểm tra `BlockedUntilAt`, gộp `Customers` theo SĐT khi đăng ký, tuân thủ hạn mức lịch mở và quy tắc đổi/hủy/khóa vi phạm (`2` vi phạm / `90` ngày -> khóa `30` ngày).
-3. **Giao dịch nguyên tử (DB Transaction):** Bắt buộc bọc DB Transaction cho chốt đặt lịch, duyệt `PENDING_CONFIRMATION`, gán ghế, trừ kho POS (`StockQuantity >= 0`), và chốt thanh toán `Completed` (idempotent webhook PayOS).
-4. **Ràng buộc thanh toán Exclusive Arc:** Bảng `Payments` bắt buộc `BranchId NOT NULL` và chỉ gắn đúng một trong hai khóa `BookingId` XOR `OrderId`.
-5. **Phân quyền chi nhánh:** Nhân sự `BARBER`, `STAFF`, `BRANCH_MANAGER` luôn bị lọc theo `currentUser.BranchId` ở tầng Service.
-6. **Phạm vi triển khai:** Chỉ làm đúng Phase đang được yêu cầu theo `docs/IMPLEMENTATION_PLAN.md` (Phase 0 -> Phase 8).
+1. **Lưới thời gian 20 phút (`BOOK-01`–`BOOK-02`):** Thời lượng dịch vụ phải là bội số dương của `20` phút (`DurationMinutes > 0 AND DurationMinutes % 20 = 0`); ghế *"Để tiệm sắp xếp"* mở mọi khung giờ còn đủ sức chứa (không dùng khóa tạm slot 5 phút — đã bỏ `BOOK-06` & `SLOT_HOLD_MINUTES`).
+2. **Phân tầng Guest vs Customer vs Phone (`BOOK-02`, `AUTH-02`):**
+   - `Guest` (`ONLINE_GUEST`): Soft Lock (`PENDING_CONFIRMATION`), dùng HttpOnly Signed Cookie (`pbs_guest_token`), qua Cloudflare Turnstile (`EXT-03`) + Rate Limit; gộp lịch sử vào `Customers` theo SĐT khi đăng ký (`AUTH-02`).
+   - `Customer` (`ONLINE_CUSTOMER`): Khách quen (`≥ 1` lịch `COMPLETED`, `0` vi phạm chưa miễn) vào thẳng `CONFIRMED` khi `REQUIRE_CONFIRM_FOR_CUSTOMERS = false`; khách mới vào `PENDING_CONFIRMATION`.
+   - `Staff Phone Booking` (`PHONE`): `STAFF` đặt hộ qua `/book` ở chế độ nhân viên, vào thẳng `CONFIRMED` kể cả khi khách đang bị khóa đặt online.
+3. **Vi phạm & Khóa toàn chuỗi (`ADM-17`–`ADM-20`, `REC-08`):** 4 loại `Violations.ViolationType` (`NO_SHOW`, `LATE_CANCEL`, `ABUSE_CANCEL`, `STAFF_REPORT`). Vi phạm **không tự khóa** — `ADMIN` chủ động khóa/mở khóa (`BlockedUntilAt`) hoặc duyệt báo cáo từ `STAFF`/`BM` (`CustomerReports` → `STAFF_REPORT`). Khách bị khóa không thể đặt online (kể cả dưới dạng `Guest` cùng SĐT), nhưng vẫn đặt được qua `PHONE` và `WALK_IN`.
+4. **Lounge Pre-order 18+ & An toàn Hóa chất (`BOOK-02`, `AUTH-06..07`, `REC-01`):** Order kèm Cocktail bắt buộc xác nhận đủ 18 tuổi và giới hạn số lượng/người; không trừ kho khi đặt online, chỉ phục vụ khi `CHECKED_IN` và trừ kho khi chốt thanh toán. Dịch vụ có hóa chất (`HasChemical = 1`) kích hoạt cảnh báo đỏ tại Lễ tân & Thợ theo `AllergyTags`/`AllergyNote`.
+5. **Giao dịch nguyên tử (DB Transaction) & PayOS (`PAY-01`–`PAY-04`, `INV-03`):** Bắt buộc bọc DB Transaction cho chốt đặt lịch, duyệt `PENDING_CONFIRMATION`, gán ghế, trừ kho POS (`StockQuantity >= 0`), nhập/chuyển kho, và chốt thanh toán `Completed`. Đơn PayOS chờ lưu bền vững xuống `PayosPendingOrders`, webhook HMAC idempotent (`EXT-02`).
+6. **Ràng buộc thanh toán Exclusive Arc:** Bảng `Payments` bắt buộc `BranchId NOT NULL` và chỉ gắn đúng một trong hai khóa `BookingId` XOR `OrderId`. Không thu cọc, không hoàn tiền (`Deposit`/`Refund` ngoài phạm vi).
+7. **Phân quyền chi nhánh & Nhân sự (`HR-01`–`HR-11`, `RPT-01`–`RPT-02`):** Nhân sự `BARBER`, `STAFF`, `BRANCH_MANAGER` luôn bị ép lọc theo `currentUser.BranchId` ở tầng Service; `BARBER` không thấy `CommissionAmount` người khác trên Leaderboard; `Guest`/`Customer` không thấy `BarberNote`; điểm danh do `BM` ghi (`HR-09`–`HR-11`), `ADMIN` chỉ xem.
+8. **AI Gợi ý Kiểu tóc Offline (`SCR-06`):** `/styles` chạy 100% tại trình duyệt bằng MediaPipe FaceLandmarker (`.wasm`/`.task`), tuyệt đối không gửi ảnh khuôn mặt lên server.

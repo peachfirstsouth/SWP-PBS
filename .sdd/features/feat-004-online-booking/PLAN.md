@@ -1,10 +1,10 @@
-# PLAN.md — `feat-004-online-booking` (Phase 3: Online Booking, 20m Pre-slotting, Slot Hold, Lounge Pre-order & Chemical Safety — API v2.1)
+# PLAN.md — `feat-004-online-booking` (Phase 3: Online Booking, 20m Pre-slotting, Staff Phone Booking, Lounge Pre-order & Chemical Safety — API v2.4)
 
 > **Feature Slug:** `feat-004-online-booking`
-> **Spec Reference:** `.sdd/features/feat-004-online-booking/SPEC.md` (`v2.1.0` — `DRAFT — PENDING HUMAN REVIEW`)
+> **Spec Reference:** `.sdd/features/feat-004-online-booking/SPEC.md` (`v3.0.0` — `DRAFT — PENDING HUMAN REVIEW`)
 > **Architecture Profile:** `.sdd/architecture-profile.md` (`v1.0.0` — `APPROVED` on `2026-12-09T00:33:13+07:00`)
 > **Status:** `DRAFT (PENDING HUMAN REVIEW)`
-> **Updated At:** 2026-12-13
+> **Updated At:** 2026-12-17
 
 ---
 
@@ -14,24 +14,22 @@
 - **Approved Bindings Used:**
   - **BE:** `.NET 8 LTS` (`net8.0`), 1-project Feature Slice (`pbs-be/Pbs.Api`), EF Core (`Microsoft.EntityFrameworkCore.SqlServer`), `AddRateLimiter` (`"booking-strict"`), `AddResponseCompression`, named `HttpClient("Turnstile")` (`15s` timeout), `IMemoryCache` (5m slot holds + guest rate window), `GuestCookieHelper`, `PolicyService` (27 keys), `xUnit` (`pbs-be/Pbs.Tests`).
   - **FE:** React 19 + TypeScript + Vite (`pbs-fe`), pure CSS Modules ("The Dark Room", zero transitions/animations), TanStack Query, Axios (`withCredentials: true`), Ponytail lite-code (~400 lines/file, smallest complete change, zero unnecessary wrappers).
-  - **DB:** Existing `HalloBarberDb` V4.3 (29 tables, 27 `PolicySettings`, zero new schema changes in Phase 3).
+  - **DB:** Existing `PhantomBarberDb` V4.3 (29 tables, 27 `PolicySettings`, zero new schema changes in Phase 3).
 - **Verified Commands (`ENG-03`):** `dotnet build pbs-be/Pbs.sln`, `dotnet test pbs-be/Pbs.sln`, `npm run lint`, `npx tsc --noEmit`, `npm run build` (`pbs-fe`).
 
 ---
 
 ## 2. Architectural Approach (API v2.1 + Ponytail Lite-Code)
 
-### 2.1. Backend (`pbs-be/Pbs.Api/Features/Bookings/`) — 6 Endpoints + Pure RAM Engine
-- **`SlotCalculator.cs` (~250 lines, Pure RAM):**
-  - Accepts day snapshot (shifts/schedules, barbers, `BarberServices`, hard-locked bookings) PLUS active `SlotHoldRecord[]` from `IMemoryCache` (excluding caller's `excludeHoldToken`) and treats active holds identically to hard-locked intervals during 20m Pre-slotting (`MIN_SLOT_GAP_MINUTES = 40`, exact `20m` gap exception, 1–3 seat matching).
-  - Includes a compact in-process `SlotHoldStore` (singleton backed by `IMemoryCache` + lock-protected token set per `(branchId, date)`) for `BOOK-06` (`HOLD` with TTL `SLOT_HOLD_MINUTES = 5`, `RELEASE`, and `GetActiveHolds(branchId, date, excludeToken)`). Zero extra abstractions or repositories.
-- **`BookingService.cs` (~380 lines) + `BookingPreOrderHelper.cs` (~150 lines, if needed to stay <=400 lines):**
-  - `BOOK-01` `POST /api/v1/bookings/slots`: single `AsNoTracking()` day load -> merge `SlotHoldStore.GetActiveHolds` -> `SlotCalculator.ComputeSlots`.
-  - `BOOK-06` `POST /api/v1/bookings/slot-holds`: `[EnableRateLimiting("booking-strict")]`; `HOLD` validates inputs + runs `SlotCalculator` -> registers `IMemoryCache` hold (TTL `SLOT_HOLD_MINUTES`); `RELEASE` removes `holdToken`.
-  - `BOOK-02` `POST /api/v1/bookings`: Guest anti-spam & Turnstile (`HttpClient("Turnstile")` `15s` timeout) **outside DB Tx** -> DB Tx: validate Guest/Customer caps, re-check `SlotCalculator` (excluding caller's `holdToken`), persist `Customers.AllergyTags`/`AllergyNote` & enforce `ChemicalAlertAck` if `HasChemical == 1`, validate & insert `Orders(Status='PREORDER_PENDING', StaffUserId=NULL)` + `OrderItems(PrepNote)` (check `IsPreorderable`, `StockQuantity >= qty` read-only, `confirmAge18`, `MAX_COCKTAILS_PER_GUEST`, `MAX_LOUNGE_ITEMS_PER_BOOKING`, **zero stock deduction**), persist `Bookings` + `BookingServices`, commit, release `holdToken`, set `pbs_guest_token` cookie.
-  - `BOOK-03` `GET /api/v1/bookings/me` & `BOOK-04` `POST /api/v1/bookings/lookup`: project attached `Orders` + `OrderItems` into `preOrder` DTO; strictly omit `BarberNote`.
-  - `BOOK-05` `PATCH /api/v1/bookings/me/{bookingId}`: `CANCEL` transitions booking to `CANCELLED`, auto-cancels attached `Orders(Status='CANCELLED')` without touching inventory, and applies 120m/3-in-30d/90d-lockout rules; `RESCHEDULE` (`CUSTOMER` only) preserves attached `preOrder`.
-- **`BookingsController.cs` (~120 lines):** Thin controller with `// API_ID: BOOK-01..06` and `[EnableRateLimiting("booking-strict")]` on `BOOK-01`, `BOOK-02` (Guest), `BOOK-04`, `BOOK-06`.
+### 2.1. Backend (`pbs-be/Pbs.Api/Features/Bookings/`) — 5 Endpoints + Pure RAM Engine (`BOOK-06` Removed)
+- **`SlotCalculator.cs` (Pure RAM):**
+  - Accepts day snapshot (shifts/schedules, barbers, `BarberServices`, hard-locked bookings) with **no slot-hold cache**. Applies 20m Pre-slotting (`MIN_SLOT_GAP_MINUTES = 40`, exact `20m` gap exception) only to specific-barber seats (`barberId != null`); `barberId == null` opens all feasible slots.
+- **`BookingService.cs`:**
+  - `BOOK-01` `POST /api/v1/bookings/slots`: single `AsNoTracking()` day load -> `SlotCalculator.ComputeSlots`.
+  - `BOOK-02` `POST /api/v1/bookings`: supports `Guest` (Turnstile `15s` outside Tx), `CUSTOMER`, and `STAFF` phone booking (`BookingSource = 'PHONE'` -> `CONFIRMED`, forced branch, skips Turnstile/block check). Persists `AllergyTags`/`AllergyNote` & `ChemicalAlertAck`, inserts `Orders(PREORDER_PENDING)` without stock deduction, commits, sets `pbs_guest_token` for Guest.
+  - `BOOK-03` `GET /api/v1/bookings/me` & `BOOK-04` `POST /api/v1/bookings/lookup`: project attached `preOrder`; strictly omit `BarberNote`.
+  - `BOOK-05` `PATCH /api/v1/bookings/me/{bookingId}`: `CANCEL` cancels booking + attached `Orders`, records `ViolationType = 'LATE_CANCEL'` when `< 120m` (no auto-lockout); `RESCHEDULE` (`CUSTOMER` only) preserves attached `preOrder`.
+- **`BookingsController.cs`:** Thin controller with `// API_ID: BOOK-01..05` and `[EnableRateLimiting("booking-strict")]` on `BOOK-01`, `BOOK-02` (Guest), `BOOK-04`.
 
 ### 2.2. Frontend (`pbs-fe`) — Ponytail (~400 Lines/File) + CSS Modules
 - `src/types/bookings.ts` + `src/api/bookings.api.ts` (`// API_ID: BOOK-01..06`): 6 typed functions (`getSlots`, `createBooking`, `getMyBookings`, `lookupGuestBooking`, `patchMyBooking`, `manageSlotHold`).
@@ -112,14 +110,14 @@ Browser (/book)
 
 ## AI Agent Recommendation
 - Status: PENDING HUMAN REVIEW
-- Scope: `.sdd/features/feat-004-online-booking/PLAN.md` (`v2.1.0` — Phase 3 Architecture Plan)
-- Recommendation: Human Director phê duyệt `SPEC.md`, `PLAN.md`, và `TASKS.md` `v2.1.0` để triển khai Phase 3.
-- Evidence: `.sdd/features/feat-004-online-booking/SPEC.md` (`v2.1.0`), `docs/API_REGISTRY.md` (`v2.1.0`), `docs/FRONTEND_STANDARDS.md`.
-- Required human decision: Phê duyệt `PLAN.md` `v2.1.0`.
+- Scope: `.sdd/features/feat-004-online-booking/PLAN.md` (`v3.0.0` — Synced `BOOK-01..05`, removed `BOOK-06`, added `STAFF` phone booking)
+- Recommendation: Human Director approve `PLAN.md` `v3.0.0`.
+- Evidence: `pbs-be/Pbs.Api/Features/Bookings/`, `docs/API_REGISTRY.md` (`v2.4.0`).
+- Required human decision: Approve `PLAN.md` `v3.0.0` via `/sdd-review`.
 
 ## Human Final Review
 - Status: APPROVED
-- Decision: Phê duyệt PLAN.md v2.1.0 cho `feat-004-online-booking` (Phase 3 — BOOK-01..06, Ponytail lite-code).
+- Decision: Phê duyệt đồng bộ v3.0.0 (BOOK-01..05, bỏ BOOK-06 slot hold, thêm đặt hộ tổng đài PHONE, chuẩn hóa LATE_CANCEL).
 - Reviewer: Nam, Human Director
-- Reviewed at: 2026-12-13T18:07:54+07:00
-- Follow-up: Thực thi `TASKS.md` (`TASK-001..TASK-005`).
+- Reviewed at: 2026-12-17T14:20:15+07:00
+- Follow-up: Dùng PLAN.md đã duyệt để đối chiếu TASKS.md và mã nguồn.

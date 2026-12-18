@@ -1,11 +1,11 @@
 # PLAN.md — `feat-001-db-schema-seed` (Phase 0: Database Schema & Seed — V4.3)
 
 > **Feature Slug:** `feat-001-db-schema-seed`
-> **Version:** `1.2.0`
-> **Spec Reference:** `.sdd/features/feat-001-db-schema-seed/SPEC.md` (`v1.2.0` — `DRAFT — PENDING HUMAN REVIEW`)
+> **Version:** `2.0.0`
+> **Spec Reference:** `.sdd/features/feat-001-db-schema-seed/SPEC.md` (`v2.0.0` — `DRAFT — PENDING HUMAN REVIEW`)
 > **Architecture Profile:** `.sdd/architecture-profile.md` (`v1.0.0` — `APPROVED` ngày `2026-12-09T00:33:13+07:00`)
 > **Status:** `DRAFT (PENDING HUMAN REVIEW)`
-> **Updated At:** 2026-12-13
+> **Updated At:** 2026-12-17
 
 ---
 
@@ -26,7 +26,7 @@
 - **Mẫu thiết kế:** Database-First Versioned SQL Scripts (2 file độc lập: DDL fail-fast `01_schema_v4_3.sql` + DML idempotent `02_seed_v4_3.sql`) kèm 1 script xác minh tự động (`scripts/verify-phase0-db.sql`).
 - **Nguyên tắc Ponytail áp dụng cho Phase 0:**
   1. **Tối giản & phẳng:** Không tạo Stored Procedure, Trigger, View hay bảng Lookup tĩnh thừa; toàn bộ ràng buộc nằm thẳng trên `CREATE TABLE` (`CHECK`, `UNIQUE`, `FK`).
-  2. **Thay đổi nhỏ nhất đủ trọn vẹn:** Mở rộng trực tiếp lên bản V4.3 (29 bảng + 7 bảng thêm cột + 27 `PolicySettings`), giữ nguyên `Payments` Exclusive Arc và 11 custom indexes.
+  2. **Thay đổi nhỏ nhất đủ trọn vẹn:** Mở rộng trực tiếp lên bản V4.3 (32 bảng + 7 bảng thêm cột + 27 `PolicySettings`), giữ nguyên `Payments` Exclusive Arc và 11 custom indexes.
   3. **Kiểm tra tường minh:** Mỗi ràng buộc nghiệp vụ mới (`ShiftSwapRequests`, `Orders.Status`, `StaffUserId`) có đúng 1 tên `CK_*` rõ ràng và 1 negative test nhỏ trong `scripts/verify-phase0-db.sql`.
 
 ---
@@ -35,9 +35,11 @@
 
 | Component | Layer / Ownership | Đường dẫn | Trách nhiệm chính | Truy vết REQ |
 | :--- | :--- | :--- | :--- | :--- |
-| **Schema DDL Script** | Database / Schema (`pbs-be`) | `pbs-be/sql/01_schema_v4_3.sql` | Tạo đúng **29 bảng** theo thứ tự DAG (gồm `ShiftSwapRequests` và các cột V4.3 trên `Branches`, `Customers`, `Services`, `Products`, `Bookings`, `Orders`, `OrderItems`), tách FK `Branches.Handover*UserId -> Users` bằng `ALTER TABLE` sau Tier 2, đủ `CK_*`/`UQ_*`/`FK_*` (`NO ACTION`), giữ `Payments` Exclusive Arc và 11 custom indexes. | `REQ-001`..`REQ-028`, `REQ-031`, `NFR-001`, `NFR-003`, `NFR-004` |
-| **Seed DML Script** | Database / Seed (`pbs-be`) | `pbs-be/sql/02_seed_v4_3.sql` | Bọc `SET XACT_ABORT ON` + `BEGIN TRAN ... COMMIT TRAN`; nạp idempotent (`MERGE` / `IF NOT EXISTS`) **27 `PolicySettings`** (thêm `MAX_COCKTAILS_PER_GUEST=2`, `MAX_LOUNGE_ITEMS_PER_BOOKING=5`, `SLOT_HOLD_MINUTES=5`), `CancelReasons`, 2 chi nhánh, 2 ca làm, dịch vụ `20/40/60/80p` (có dịch vụ `HasChemical = 1`), sản phẩm (có Cocktail 18+ `RequiresAge18 = 1, IsPreorderable = 1` & đồ uống `IsPreorderable = 1`) + `BranchInventories`, 5 tài khoản mẫu BCrypt (`Admin@123`). | `REQ-029`, `REQ-030`, `REQ-032`, `NFR-002`, `NFR-005`, `NFR-006` |
-| **Phase 0 Verification Script** | Verification (`scripts`) | `scripts/verify-phase0-db.sql` | Kiểm định tự động: đếm đúng **`29` bảng**, đủ **`11` custom indexes**, đủ **`27` khóa `PolicySettings`** đúng tên/giá trị, kiểm tra cột V4.3 & `ShiftSwapRequests`, kiểm tra `CancelReasons` & 5 tài khoản mẫu, và chạy 7 negative `INSERT` trong `TRY...CATCH` + `ROLLBACK` xác minh chặn lỗi 547. | BDD Scenarios 1–4, `NFR-001`..`NFR-005` |
+| **Schema DDL Script** | Database / Schema (`pbs-be`) | `pbs-be/sql/01_schema_v4_3.sql` | Tạo đúng **32 bảng** (đã gộp migrations `06`–`12`, `14`, gồm `ManagerAttendances`, `PayosPendingOrders`, `CustomerReports`), đủ `CK_*`/`UQ_*`/`FK_*` (`NO ACTION`), `Payments.Amount >= 0`, `ShiftSwapRequests` nullable schedules, và 13 custom indexes. | `REQ-001`..`REQ-028`, `REQ-031`, `NFR-001`, `NFR-003`, `NFR-004` |
+| **Reference Seed Script** | Database / Seed (`pbs-be`) | `pbs-be/sql/02_seed_reference_v4_3.sql` | Nạp idempotent dữ liệu tham chiếu production: **21 `PolicySettings`**, 8 `CancelReasons`, 2 `Shifts`, 6 `Categories`. | `REQ-029`, `REQ-030`, `REQ-032`, `NFR-002`, `NFR-005` |
+| **DEV Sample Seed & Generator** | Database / Seed (`pbs-be`) | `pbs-be/sql/03_seed_sample_data.sql`, `pbs-be/sql/tools/gen_sample_data.py` | Sinh dữ liệu mẫu DEV (3 chi nhánh, 45 user, 10 dịch vụ, 23 sản phẩm, 35 khách, ~65 booking, ~27 đơn, ~57 thanh toán, ca làm/điểm danh/đổi ca/vi phạm). | `REQ-029`, `NFR-006` |
+| **Incremental Migrations & Runner** | Database / Ops (`pbs-be`) | `pbs-be/sql/06`–`14_*.sql`, `00_drop_all.sql`, `run_init.ps1` | Nâng cấp idempotent DB cũ (`06` closure range, `07`–`08` attendance, `09` phone source, `10` & `13` policy cleanup, `11` zero payment & nullable swap, `12` PayOS pending DB, `14` `CustomerReports`) và runner dựng lại DB 1 lệnh. | `REQ-020A`, `REQ-024A`, `REQ-024B` |
+| **Phase 0 Verification Script** | Verification (`scripts`) | `scripts/verify-phase0-db.sql` | Kiểm định tự động 32 bảng, 13 indexes, 21 `PolicySettings`, và negative `CHECK` tests. | BDD Scenarios 1–4, `NFR-001`..`NFR-005` |
 
 ---
 
@@ -65,16 +67,16 @@
         ▼ (3) Chạy lại 02_seed_v4_3.sql (Idempotency Check -> 0 lỗi, 0 trùng lặp)
         │
         ▼ (4) Chạy scripts/verify-phase0-db.sql
-   └── Trả PASS cho 29 tables, 11 indexes, 27 policy keys, 7 negative CHECK tests
+   └── Trả PASS cho 29 tables, 13 custom indexes, 27 policy keys, 7 negative CHECK tests
 ```
 
 ---
 
 ## 5. Dependencies (Thứ tự Triển khai)
 
-1. `TASK-001`: Tạo `pbs-be/sql/01_schema_v4_3.sql` (29 bảng, 8 Tier DAG, xử lý circular FK `Branches <-> Users` bằng `ALTER TABLE` sau Tier 2).
+1. `TASK-001`: Tạo `pbs-be/sql/01_schema_v4_3.sql` (32 bảng, 8 Tier DAG, xử lý circular FK `Branches <-> Users` bằng `ALTER TABLE` sau Tier 2).
 2. `TASK-002`: Tạo `pbs-be/sql/02_seed_v4_3.sql` (27 `PolicySettings`, `CancelReasons`, dữ liệu mẫu dev V4.3 idempotent).
-3. `TASK-003`: Cập nhật `scripts/verify-phase0-db.sql` kiểm chứng 29 bảng, 11 indexes, 27 policy keys và 7 negative CHECK tests.
+3. `TASK-003`: Cập nhật `scripts/verify-phase0-db.sql` kiểm chứng 32 bảng, 13 custom indexes, 27 policy keys và 7 negative CHECK tests.
 4. `TASK-004`: Chạy kiểm định end-to-end bằng `sqlcmd` trên `.\P1MAN / PhantomBarberDb`.
 
 ---
@@ -92,7 +94,7 @@
 
 ## 7. Definition of Done (Plan DoD)
 
-- [x] Khớp 100% `SPEC.md` `v1.2.0` và `docs/BUSINESS_SPEC_V4.3.md` (29 bảng, 11 indexes, 27 `PolicySettings`).
+- [x] Khớp 100% `SPEC.md` `v1.2.0` và `docs/BUSINESS_SPEC_V4.3.md` (32 bảng, 13 custom indexes, 27 `PolicySettings`).
 - [x] Xử lý rõ vòng lặp FK `Branches <-> Users` bằng `ALTER TABLE`.
 - [x] Tuân thủ Ponytail lite-code maintainability (phẳng, không trigger/proc thừa, 1 negative test cho mỗi constraint mới).
 - [ ] `Human Final Review` đạt `APPROVED`.
@@ -101,14 +103,14 @@
 
 ## AI Agent Recommendation
 - Status: PENDING HUMAN REVIEW
-- Scope: `.sdd/features/feat-001-db-schema-seed/PLAN.md` (`v1.2.0` — Phase 0 Database Schema & Seed V4.3)
-- Recommendation: Human Director phê duyệt `SPEC.md`, `PLAN.md`, và `TASKS.md` `v1.2.0` để chạy `/add-execute --feature=feat-001-db-schema-seed`.
-- Evidence: `.sdd/features/feat-001-db-schema-seed/SPEC.md` (`v1.2.0 DRAFT`), `docs/BUSINESS_SPEC_V4.3.md`, `.sdd/architecture-profile.md` (`v1.0.0 APPROVED`).
-- Required human decision: Phê duyệt `PLAN.md` `v1.2.0` qua `/sdd-review`.
+- Scope: `.sdd/features/feat-001-db-schema-seed/PLAN.md` (`v2.0.0` — 32 bảng, 21 `PolicySettings`, tách seed tham chiếu/mẫu DEV, migrations 06–14)
+- Recommendation: Human Director duyệt `PLAN.md` `v2.0.0` đã đồng bộ với mã nguồn SQL thực tế.
+- Evidence: `pbs-be/sql/01_schema_v4_3.sql`, `02_seed_reference_v4_3.sql`, `03_seed_sample_data.sql`, `06`–`14_*.sql`, `run_init.ps1`.
+- Required human decision: Phê duyệt `PLAN.md` `v2.0.0` qua `/sdd-review`.
 
 ## Human Final Review
 - Status: APPROVED
-- Decision: Phê duyệt PLAN.md v1.2.0 cho feat-001-db-schema-seed trên PhantomBarberDb.
+- Decision: Phê duyệt đồng bộ v2.0.0 (32 bảng, 21 PolicySettings, 13 indexes, migrations 06-14, tách seed tham chiếu/mẫu DEV).
 - Reviewer: Nam, Human Director
-- Reviewed at: 2026-12-13T16:18:11+07:00
-- Follow-up: Duyệt TASKS.md v1.2.0 và thực thi TASK-001..TASK-004.
+- Reviewed at: 2026-12-17T14:20:15+07:00
+- Follow-up: Dùng PLAN.md đã duyệt để đối chiếu TASKS.md và mã nguồn.

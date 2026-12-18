@@ -1,11 +1,11 @@
 # TASKS.md — `feat-006-payments-pos-inventory` (Phase 5: Payments, Combined Booking+Lounge Checkout, Physical Vouchers, POS & Branch Inventory — API v2.1)
 
 > **Feature Slug:** `feat-006-payments-pos-inventory`
-> **Spec Reference:** `.sdd/features/feat-006-payments-pos-inventory/SPEC.md` (`v2.1.0` — `DRAFT — PENDING HUMAN REVIEW`)
-> **Plan Reference:** `.sdd/features/feat-006-payments-pos-inventory/PLAN.md` (`v2.1.0` — `DRAFT — PENDING HUMAN REVIEW`)
+> **Spec Reference:** `.sdd/features/feat-006-payments-pos-inventory/SPEC.md` (`v2.2.0` — `DRAFT — PENDING HUMAN REVIEW`)
+> **Plan Reference:** `.sdd/features/feat-006-payments-pos-inventory/PLAN.md` (`v2.2.0` — `DRAFT — PENDING HUMAN REVIEW`)
 > **Architecture Profile:** `.sdd/architecture-profile.md` (`v1.0.0` — `APPROVED`)
-> **Status:** `APPROVED`
-> **Updated At:** 2026-12-13
+> **Status:** `DRAFT (PENDING HUMAN REVIEW)`
+> **Updated At:** 2026-12-17
 
 ---
 
@@ -18,6 +18,7 @@
 | `TASK-003` | Focused Backend Verification Tests (`Phase5PaymentTests.cs`) | BE Test (`xUnit`) | `[TASK-002]` | `DONE` |
 | `TASK-004` | FE `payments.api.ts`, `inventory.api.ts`, `CollectBookingModal` (Service + Lounge Breakdown) & `/console/payments` | FE API + UI (React 19, TS, CSS Modules, TanStack Query) | `[TASK-002]` | `DONE` |
 | `TASK-005` | FE `/console/pos`, `/console/orders`, `/console/inventory*`, Router/Nav Wiring & Full Verification Gate | FE Feature UI + Verification Gate | `[TASK-003, TASK-004]` | `DONE` |
+| `TASK-006` | `PayosPendingOrders` DB persistence (migration `12`), `0₫` cash payments (migration `11`), `INV-02` `lossSummary`/`pendingTransfers`, `INV-03` duplicate/transfer guards, `Phase5SqlConcurrencyTests.cs` | BE + SQL + xUnit | `[TASK-005]` | `DONE` |
 
 ---
 
@@ -115,14 +116,14 @@
 
 ## AI Agent Recommendation
 - Status: PENDING HUMAN REVIEW
-- Scope: `.sdd/features/feat-006-payments-pos-inventory/TASKS.md` (`v2.1.0` — `TASK-001..TASK-005`)
-- Recommendation: Human Director duyệt `SPEC.md`, `PLAN.md`, và `TASKS.md` `v2.1.0` để mở khóa `/add-execute --feature=feat-006-payments-pos-inventory`.
-- Evidence: `SPEC.md` (`v2.1.0 DRAFT`), `PLAN.md` (`v2.1.0 DRAFT`), `.sdd/architecture-profile.md` (`v1.0.0 APPROVED`).
-- Required human decision: Phê duyệt `TASKS.md` `v2.1.0`.
+- Scope: `.sdd/features/feat-006-payments-pos-inventory/TASKS.md` (`v2.2.0` — `TASK-001..TASK-006` synced DONE)
+- Recommendation: Human Director approve `TASKS.md` `v2.2.0`.
+- Evidence: `pbs-be/Pbs.Api/Features/Payments/`, `Features/Inventory/`, `Phase5PaymentTests.cs`, `Phase5SqlConcurrencyTests.cs`.
+- Required human decision: Approve `TASKS.md` `v2.2.0` via `/sdd-review`.
 
 ## Human Final Review
 - Status: APPROVED
-- Decision: Phê duyệt TASKS.md v2.1.0 (`TASK-001..TASK-005`) cho `feat-006-payments-pos-inventory`.
+- Decision: Phê duyệt đồng bộ v2.2.0 (PAY-01..04, PayosPendingOrders DB, thu tiền mặt 0₫, INV-01..03 lossSummary/pendingTransfers).
 - Reviewer: Nam, Human Director
-- Reviewed at: 2026-12-13T19:40:24+07:00
-- Follow-up: Chờ lệnh Human Director để bắt đầu thực thi Phase 5.
+- Reviewed at: 2026-12-17T14:20:15+07:00
+- Follow-up: Hoàn tất duyệt SDD; chạy /sdd-trace --diff khi cần kiểm tra truy vết.

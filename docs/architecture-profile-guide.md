@@ -1,4 +1,4 @@
-# Hướng dẫn Architecture Profile — Hallo Barber (PBS)
+# Hướng dẫn Architecture Profile — Phantom Barber (PBS)
 
 `.sdd/architecture-profile.md` là nguồn sự thật duy nhất về technology binding và verification command cho toàn bộ skill SDD/ADD (xem giao thức đầy đủ tại `.claude/skills/_shared/architecture-profile-protocol.md`).
 

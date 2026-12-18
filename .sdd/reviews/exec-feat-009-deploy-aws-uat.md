@@ -10,7 +10,7 @@
 ## 1. Deliverables
 
 - **Backend Production Hardening (`pbs-be/Pbs.Api/`):**
-  - `Program.cs`: cấu hình `ForwardedHeadersOptions` (`XForwardedFor | XForwardedProto`) + gọi `app.UseForwardedHeaders()` đầu pipeline; cấu hình `AddDataProtection().SetApplicationName("HalloBarber.Pbs")` lưu khóa bền vững vào `DataProtection:KeyDirectory` (nếu có); giữ nguyên `AddRateLimiter` (`public`, `auth-strict`, `booking-strict` gồm `BOOK-01/02/04/06`), `AddResponseCompression` (Brotli + Gzip), và named `HttpClient` timeout `15s` (`Turnstile`, `PayOS`).
+  - `Program.cs`: cấu hình `ForwardedHeadersOptions` (`XForwardedFor | XForwardedProto`) + gọi `app.UseForwardedHeaders()` đầu pipeline; cấu hình `AddDataProtection().SetApplicationName("PhantomBarber.Pbs")` lưu khóa bền vững vào `DataProtection:KeyDirectory` (nếu có); giữ nguyên `AddRateLimiter` (`public`, `auth-strict`, `booking-strict` gồm `BOOK-01/02/04/06`), `AddResponseCompression` (Brotli + Gzip), và named `HttpClient` timeout `15s` (`Turnstile`, `PayOS`).
   - `appsettings.json`: bổ sung `"DataProtection": { "KeyDirectory": "" }` (0 secret).
 - **AWS EC2 / RDS / Cloudflare Deployment Package (`deploy/`):**
   - `deploy/nginx-pbs.conf`: `map $http_cf_connecting_ip $pbs_client_ip`, 3 `limit_req_zone` (`pbs_auth`, `pbs_slots` bao phủ `BOOK-01`, **`BOOK-06` (`/api/v1/bookings/slot-holds`)**, `BOOK-02/04`, và `pbs_public`) trả HTTP `429`, bật `gzip on` cho JSON `/api/v1/*`, định tuyến `/`, `/assets/`, `/mediapipe/` (`.wasm`/`.task`), `/uploads/` (chặn thực thi script), và `/hubs/` (WebSocket Upgrade cho `HUB-01`).
@@ -41,8 +41,8 @@
 - Required human decision: Human Director nghiệm thu `APPROVED` cho `feat-009-deploy-aws-uat` (`v2.1.0`).
 
 ## Human Final Review
-- Status: PENDING
-- Decision:
-- Reviewer:
-- Reviewed at:
-- Follow-up:
+- Status: APPROVED
+- Decision: Phê duyệt biên bản nghiệm thu Phase 8 (feat-009-deploy-aws-uat) và đồng bộ v2.2.0.
+- Reviewer: Nam, Human Director
+- Reviewed at: 2026-12-17T14:20:15+07:00
+- Follow-up: Thực thi TASK-005 khi cần cập nhật deploy/ theo API v2.4.0.

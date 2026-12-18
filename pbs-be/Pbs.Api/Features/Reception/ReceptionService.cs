@@ -311,44 +311,114 @@ public sealed class ReceptionService(
 
             case "UPDATE_PREORDER":
                 RequireRoles(role, "STAFF");
-                if (booking.Status is not ("CONFIRMED" or "CHECKED_IN" or "IN_PROGRESS"))
+                if (booking.Status is not ("PENDING_CONFIRMATION" or "CONFIRMED" or "CHECKED_IN" or "IN_PROGRESS"))
                     throw new BusinessException("INVALID_BOOKING_STATUS", "Không thể cập nhật Pre-order ở trạng thái này.", 409);
-                var preOrder = await db.Orders.FirstOrDefaultAsync(
-                    o => o.BookingId == booking.BookingId && (o.Status == "PREORDER_PENDING" || o.Status == "LOUNGE_SERVED"), ct)
-                    ?? throw new BusinessException("PREORDER_NOT_FOUND", "Không tìm thấy Pre-order Lounge kèm lịch này.", 404);
 
-                var existingOrderItems = await db.OrderItems.Where(oi => oi.OrderId == preOrder.OrderId).ToListAsync(ct);
                 var updatedMap = (req.Items ?? [])
                     .Where(i => i.Quantity > 0)
                     .GroupBy(i => i.ProductId)
                     .ToDictionary(g => g.Key, g => g.Sum(x => x.Quantity));
 
-                foreach (var oi in existingOrderItems)
-                {
-                    if (!updatedMap.TryGetValue(oi.ProductId, out var newQty))
-                    {
-                        db.OrderItems.Remove(oi);
-                    }
-                    else
-                    {
-                        if (newQty > oi.Quantity)
-                            throw new BusinessException("VALIDATION_ERROR", "Chỉ được giảm hoặc bỏ món trong Pre-order hiện có.");
-                        oi.Quantity = newQty;
-                    }
-                }
+                var preOrder = await db.Orders.FirstOrDefaultAsync(
+                    o => o.BookingId == booking.BookingId && (o.Status == "PREORDER_PENDING" || o.Status == "LOUNGE_SERVED"), ct);
 
-                var remaining = existingOrderItems.Where(oi => updatedMap.ContainsKey(oi.ProductId)).ToList();
-                if (remaining.Count == 0)
+                if (updatedMap.Count == 0)
                 {
+                    if (preOrder is null)
+                        throw new BusinessException("PREORDER_NOT_FOUND", "Không tìm thấy Pre-order Lounge kèm lịch này.", 404);
+                    var toRemove = await db.OrderItems.Where(oi => oi.OrderId == preOrder.OrderId).ToListAsync(ct);
+                    db.OrderItems.RemoveRange(toRemove);
                     preOrder.Status = "CANCELLED";
                     preOrder.Subtotal = 0;
                     preOrder.FinalAmount = 0;
+                    break;
                 }
-                else
+
+                // Validate all requested products exist, are preorderable, and have enough branch stock
+                var reqProdIds = updatedMap.Keys.ToList();
+                var products = await db.Products.AsNoTracking()
+                    .Where(p => reqProdIds.Contains(p.ProductId) && p.IsActive && p.IsPreorderable)
+                    .ToDictionaryAsync(p => p.ProductId, ct);
+                if (products.Count != reqProdIds.Count)
+                    throw new BusinessException("PRODUCT_NOT_PREORDERABLE", "Có món đồ uống không tồn tại hoặc không hỗ trợ Pre-order Lounge.");
+
+                var maxItems = await policies.GetIntAsync("MAX_LOUNGE_ITEMS_PER_GUEST", 4, ct);
+                var maxCocktails = await policies.GetIntAsync("MAX_COCKTAILS_PER_GUEST", 2, ct);
+                var totalQty = updatedMap.Values.Sum();
+                var cocktailQty = updatedMap.Where(kv => products[kv.Key].RequiresAge18).Sum(kv => kv.Value);
+                if (totalQty > maxItems)
+                    throw new BusinessException("LOUNGE_CAP_EXCEEDED", $"Tối đa {maxItems} món Lounge mỗi khách.");
+                if (cocktailQty > maxCocktails)
+                    throw new BusinessException("COCKTAIL_CAP_EXCEEDED", $"Tối đa {maxCocktails} ly cocktail (18+) mỗi khách.");
+
+                var branchStocks = await db.BranchInventories.AsNoTracking()
+                    .Where(bi => bi.BranchId == booking.BranchId && reqProdIds.Contains(bi.ProductId))
+                    .ToDictionaryAsync(bi => bi.ProductId, bi => bi.StockQuantity, ct);
+                foreach (var (pid, qty) in updatedMap)
                 {
-                    preOrder.Subtotal = remaining.Sum(oi => oi.UnitPrice * updatedMap[oi.ProductId]);
-                    preOrder.FinalAmount = Math.Max(0, preOrder.Subtotal - preOrder.DiscountAmount);
+                    var avail = branchStocks.GetValueOrDefault(pid, 0);
+                    if (avail < qty)
+                        throw new BusinessException("INSUFFICIENT_STOCK", $"Món {products[pid].Name} chỉ còn {avail} trong kho chi nhánh.", 409);
                 }
+
+                if (preOrder is null)
+                {
+                    preOrder = new Order
+                    {
+                        OrderCode = $"LNG-{now:yyyyMMdd}-{Random.Shared.Next(1000, 9999)}",
+                        BranchId = booking.BranchId,
+                        BookingId = booking.BookingId,
+                        StaffUserId = currentUser.UserId,
+                        CustomerId = booking.CustomerId,
+                        Status = "PREORDER_PENDING",
+                        Age18Confirmed = cocktailQty > 0,
+                        DiscountAmount = 0,
+                        CreatedAt = now
+                    };
+                    db.Orders.Add(preOrder);
+                    await db.SaveChangesAsync(ct);
+                }
+                else if (cocktailQty > 0)
+                {
+                    preOrder.Age18Confirmed = true;
+                }
+
+                var existingOrderItems = await db.OrderItems.Where(oi => oi.OrderId == preOrder.OrderId).ToListAsync(ct);
+                var existingByProd = existingOrderItems.ToDictionary(oi => oi.ProductId);
+
+                foreach (var oi in existingOrderItems)
+                {
+                    if (!updatedMap.TryGetValue(oi.ProductId, out var newQty))
+                        db.OrderItems.Remove(oi);
+                    else
+                        oi.Quantity = newQty;
+                }
+
+                decimal newSubtotal = 0m;
+                foreach (var (pid, qty) in updatedMap)
+                {
+                    if (existingByProd.TryGetValue(pid, out var existingOi))
+                    {
+                        newSubtotal += existingOi.UnitPrice * qty;
+                    }
+                    else
+                    {
+                        var prod = products[pid];
+                        db.OrderItems.Add(new OrderItem
+                        {
+                            OrderId = preOrder.OrderId,
+                            ProductId = prod.ProductId,
+                            ProductNameSnapshot = prod.Name,
+                            Quantity = qty,
+                            UnitPrice = prod.UnitPrice,
+                            UnitCost = prod.CostPrice
+                        });
+                        newSubtotal += prod.UnitPrice * qty;
+                    }
+                }
+
+                preOrder.Subtotal = newSubtotal;
+                preOrder.FinalAmount = Math.Max(0, preOrder.Subtotal - preOrder.DiscountAmount);
                 break;
 
             case "RESCHEDULE_BY_SHOP":

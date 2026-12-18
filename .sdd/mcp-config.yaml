@@ -1,4 +1,4 @@
-# .sdd/mcp-config.yaml — Cấu hình MCP Server cho Hallo Barber (PBS)
+# .sdd/mcp-config.yaml — Cấu hình MCP Server cho Phantom Barber (PBS)
 # Chỉ khai báo các MCP server được phép sử dụng trong phiên SDD/ADD.
 # Không lưu token hoặc secret trong file này; dùng biến môi trường.
 

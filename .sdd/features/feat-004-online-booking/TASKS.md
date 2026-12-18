@@ -1,11 +1,11 @@
-# TASKS.md — `feat-004-online-booking` (Phase 3: Online Booking, 20m Pre-slotting, Slot Hold, Lounge Pre-order & Chemical Safety — API v2.1)
+# TASKS.md — `feat-004-online-booking` (Phase 3: Online Booking, 20m Pre-slotting, Staff Phone Booking, Lounge Pre-order & Chemical Safety — API v2.4)
 
 > **Feature Slug:** `feat-004-online-booking`
-> **Spec Reference:** `.sdd/features/feat-004-online-booking/SPEC.md` (`v2.1.0` — `DRAFT — PENDING HUMAN REVIEW`)
-> **Plan Reference:** `.sdd/features/feat-004-online-booking/PLAN.md` (`v2.1.0` — `DRAFT — PENDING HUMAN REVIEW`)
+> **Spec Reference:** `.sdd/features/feat-004-online-booking/SPEC.md` (`v3.0.0` — `DRAFT — PENDING HUMAN REVIEW`)
+> **Plan Reference:** `.sdd/features/feat-004-online-booking/PLAN.md` (`v3.0.0` — `DRAFT — PENDING HUMAN REVIEW`)
 > **Architecture Profile:** `.sdd/architecture-profile.md` (`v1.0.0` — `APPROVED`)
-> **Status:** `APPROVED`
-> **Updated At:** 2026-12-13
+> **Status:** `DRAFT (PENDING HUMAN REVIEW)`
+> **Updated At:** 2026-12-17
 
 ---
 
@@ -13,10 +13,10 @@
 
 | Task ID | Title | Layer / Binding | Dependencies (`blockedBy`) | Status |
 | :--- | :--- | :--- | :--- | :--- |
-| `TASK-001` | Booking DTOs, Pure RAM 20m Pre-slotting & `SlotHoldStore` (`IMemoryCache` 5m) | BE Pure Domain (`.NET 8`, `IMemoryCache`) | `[]` | `DONE` |
-| `TASK-002` | `BookingService` & `BookingsController` (`BOOK-01..06`, Lounge Pre-order, Chemical Safety, Violations) | BE Feature Slice (`.NET 8`, EF Core, DB Tx, `"booking-strict"`, `HttpClient("Turnstile")`) | `[TASK-001]` | `DONE` |
+| `TASK-001` | Booking DTOs & Pure RAM 20m Pre-slotting (`barberId != null` only; `BOOK-06` removed) | BE Pure Domain (`.NET 8`) | `[]` | `DONE` |
+| `TASK-002` | `BookingService` & `BookingsController` (`BOOK-01..05`, `STAFF` phone booking `Source='PHONE'`, Lounge Pre-order, Chemical Safety, `LATE_CANCEL` snake_case) | BE Feature Slice (`.NET 8`, EF Core, DB Tx, `"booking-strict"`, `HttpClient("Turnstile")`) | `[TASK-001]` | `DONE` |
 | `TASK-003` | Focused Backend Verification Tests (`Phase3BookingTests.cs`) | BE Test (`xUnit`) | `[TASK-002]` | `DONE` |
-| `TASK-004` | FE `bookings.api.ts` (`BOOK-01..06`) & `/book` (Category Panels `←`/`→`, 5m Hold, Lounge 18+, Chemical Safety, Fast-Track) | FE API + UI (React 19, TS, CSS Modules, TanStack Query) | `[TASK-002]` | `DONE` |
+| `TASK-004` | FE `bookings.api.ts` (`BOOK-01..05`) & `/book` (Category Panels `←`/`→`, Lounge 18+, Chemical Safety, Fast-Track; no slot-hold timer) | FE API + UI (React 19, TS, CSS Modules, TanStack Query) | `[TASK-002]` | `DONE` |
 | `TASK-005` | FE `/lookup`, `/account/bookings*`, Router/Nav Wiring & Full Verification Gate | FE Feature UI + Verification Gate | `[TASK-003, TASK-004]` | `DONE` |
 
 ---
@@ -115,14 +115,14 @@
 
 ## AI Agent Recommendation
 - Status: PENDING HUMAN REVIEW
-- Scope: `.sdd/features/feat-004-online-booking/TASKS.md` (`v2.1.0` — `TASK-001..TASK-005`)
-- Recommendation: Human Director duyệt `SPEC.md`, `PLAN.md`, và `TASKS.md` `v2.1.0` để mở khóa `/add-execute --feature=feat-004-online-booking`.
-- Evidence: `SPEC.md` (`v2.1.0 DRAFT`), `PLAN.md` (`v2.1.0 DRAFT`), `.sdd/architecture-profile.md` (`v1.0.0 APPROVED`).
-- Required human decision: Phê duyệt `TASKS.md` `v2.1.0`.
+- Scope: `.sdd/features/feat-004-online-booking/TASKS.md` (`v3.0.0` — `TASK-001..TASK-005` synced DONE with `BOOK-01..05`, `STAFF` phone booking, `LATE_CANCEL` snake_case)
+- Recommendation: Human Director approve `TASKS.md` `v3.0.0`.
+- Evidence: `pbs-be/Pbs.Api/Features/Bookings/`, `pbs-be/Pbs.Tests/Phase3BookingTests.cs`, `docs/API_REGISTRY.md` (`v2.4.0`).
+- Required human decision: Approve `TASKS.md` `v3.0.0` via `/sdd-review`.
 
 ## Human Final Review
 - Status: APPROVED
-- Decision: Phê duyệt TASKS.md v2.1.0 (`TASK-001..TASK-005`) cho `feat-004-online-booking` và mở khóa thực thi Phase 3.
+- Decision: Phê duyệt đồng bộ v3.0.0 (BOOK-01..05, bỏ BOOK-06 slot hold, thêm đặt hộ tổng đài PHONE, chuẩn hóa LATE_CANCEL).
 - Reviewer: Nam, Human Director
-- Reviewed at: 2026-12-13T18:07:54+07:00
-- Follow-up: Thực thi tuần tự `TASK-001..TASK-005` theo verification gate.
+- Reviewed at: 2026-12-17T14:20:15+07:00
+- Follow-up: Hoàn tất duyệt SDD; chạy /sdd-trace --diff khi cần kiểm tra truy vết.

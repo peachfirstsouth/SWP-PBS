@@ -1,11 +1,11 @@
 # PLAN.md — `feat-003-catalog-admin-styles` (Phase 2: Chain Catalog, Admin Management & Offline AI Face Scan — API v2.1 / V4.3)
 
 > **Feature Slug:** `feat-003-catalog-admin-styles`
-> **Version:** `2.1.0`
-> **Spec Reference:** `.sdd/features/feat-003-catalog-admin-styles/SPEC.md` (`v2.1.0` — `DRAFT — PENDING HUMAN REVIEW`)
+> **Version:** `2.2.0`
+> **Spec Reference:** `.sdd/features/feat-003-catalog-admin-styles/SPEC.md` (`v2.2.0` — `DRAFT — PENDING HUMAN REVIEW`)
 > **Architecture Profile:** `.sdd/architecture-profile.md` (`v1.0.0` — `APPROVED` on `2026-12-09T00:33:13+07:00`)
 > **Status:** `DRAFT (PENDING HUMAN REVIEW)`
-> **Updated At:** 2026-12-13
+> **Updated At:** 2026-12-17
 
 ---
 
@@ -15,7 +15,7 @@
 - **Approved Bindings Used:**
   - **BE:** `.NET 8 LTS` (`net8.0`), ASP.NET Core Web API 1-project flat Feature Slice (`pbs-be/Pbs.Api`), EF Core (`Microsoft.EntityFrameworkCore.SqlServer`), `IMemoryCache`, `AddRateLimiter`, `AddResponseCompression`, `BCrypt.Net-Next`, `xUnit` (`pbs-be/Pbs.Tests`).
   - **FE:** React 19 + TypeScript + Vite (`pbs-fe`), CSS Modules ("The Dark Room"), TanStack Query, Axios (`withCredentials: true`), React Router, `@mediapipe/tasks-vision` (local offline `public/mediapipe/`).
-  - **DB:** `PhantomBarberDb` (Phase 0 `feat-001` `v1.2.0`, 29 tables, 27 `PolicySettings`).
+  - **DB:** `PhantomBarberDb` (Phase 0 `feat-001` `v2.0.0`, **32 tables**, **21 `PolicySettings`**, `BranchClosures` date range).
 - **Verified Commands (`ENG-03`):** `dotnet build pbs-be/Pbs.sln`, `dotnet test pbs-be/Pbs.sln`, `npm run lint`, `npx tsc --noEmit`, `npm run build` (`pbs-fe`).
 
 ---
@@ -32,7 +32,7 @@
 
 ### 2.2. Backend (`pbs-be/Pbs.Api`) — V4.3 Fields & Centralized Cache Eviction
 - **Public Catalog Caching (`CAT-01..06`):**
-  - `CAT-01` (`cat:bootstrap`): đọc 27 `PolicySettings`, chi nhánh + closures 14 ngày, dịch vụ kèm **`hasChemical`**, `CancelReasons`; cache `IMemoryCache` + `Cache-Control: public, max-age=60`.
+  - `CAT-01` (`cat:bootstrap`): đọc **21 `PolicySettings`**, chi nhánh + closures 14 ngày (khoảng ngày `ClosureDate..ClosureEndDate`), dịch vụ kèm **`hasChemical`**, `CancelReasons`; cache `IMemoryCache` + `Cache-Control: public, max-age=60`.
   - `CAT-02` (`cat:barbers:{branchId}`), `CAT-05..06` (`cat:posts:*`): `IMemoryCache` + `Cache-Control: public, max-age=60`.
   - `CAT-03..04` (`/public/products`): luôn query live `BranchInventories.StockQuantity` với `AsNoTracking()`, trả **`requiresAge18`**, **`isPreorderable`**, hỗ trợ lọc **`?preorderable=true`** (`IsPreorderable == true && StockQuantity > 0`), tuyệt đối không có `CostPrice`.
   - `[EnableRateLimiting("public")]` trên `PublicCatalogController`.
@@ -118,14 +118,14 @@
 
 ## AI Agent Recommendation
 - Status: PENDING HUMAN REVIEW
-- Scope: `.sdd/features/feat-003-catalog-admin-styles/PLAN.md` (`v2.1.0` — Phase 2 V4.3 & API v2.1)
-- Recommendation: Human Director phê duyệt `SPEC.md`, `PLAN.md`, và `TASKS.md` `v2.1.0` để thực thi Phase 2.
-- Evidence: `docs/API_REGISTRY.md` (`v2.1.0`), `docs/BUSINESS_SPEC_V4.3.md`, `.sdd/features/feat-003-catalog-admin-styles/SPEC.md` (`v2.1.0 DRAFT`).
-- Required human decision: Phê duyệt `PLAN.md` `v2.1.0` qua `/sdd-review`.
+- Scope: `.sdd/features/feat-003-catalog-admin-styles/PLAN.md` (`v2.2.0` — Synced 21 policies, 32 tables, `BranchClosures` date range)
+- Recommendation: Human Director approve `PLAN.md` `v2.2.0`.
+- Evidence: `pbs-be/Pbs.Api/Features/PublicCatalog/`, `Features/Admin/`, `docs/API_REGISTRY.md` (`v2.4.0`).
+- Required human decision: Approve `PLAN.md` `v2.2.0` via `/sdd-review`.
 
 ## Human Final Review
 - Status: APPROVED
-- Decision: Phê duyệt PLAN.md v2.1.0 cho feat-003-catalog-admin-styles trên PhantomBarberDb.
+- Decision: Phê duyệt đồng bộ v2.2.0 (CAT-01..06 21 chính sách, ADM-01..14, BranchClosures khoảng ngày, HR-01, CNT-05).
 - Reviewer: Nam, Human Director
-- Reviewed at: 2026-12-13T16:18:11+07:00
-- Follow-up: Duyệt TASKS.md v2.1.0 và thực thi TASK-001..TASK-006.
+- Reviewed at: 2026-12-17T14:20:15+07:00
+- Follow-up: Dùng PLAN.md đã duyệt để đối chiếu TASKS.md và mã nguồn.

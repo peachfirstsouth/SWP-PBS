@@ -1,20 +1,28 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-Sinh file 03_seed_sample_data.sql (dữ liệu mẫu có tính nhất quán nghiệp vụ) cho Phantom Barber.
+Sinh file 03_seed_sample_data.sql (dữ liệu mẫu quy mô lớn, nhất quán nghiệp vụ) cho Phantom Barber.
 
-  python gen_sample_data.py                       # quanh ngày 2026-12-15, giờ "hiện tại" 14:30
-  python gen_sample_data.py --today 2027-01-20    # làm mới dữ liệu quanh một ngày khác
-  python gen_sample_data.py --bookings 80         # tăng/giảm số lịch hẹn
+Quy mô mặc định:
+  - 2 chi nhánh (Quận 1, Thảo Điền)
+  - 1 Admin tổng, 2 Branch Manager, 4 Staff, 10 Barber (5/chi nhánh)
+  - 3.000 khách hàng (2.000 có tài khoản CUSTOMER + 1.000 vãng lai/Guest)
+  - ~100.000 giao dịch thanh toán (Payments: ~70.000 BOOKING + ~30.000 POS/Lounge)
+  - Logic lịch hẹn chặt chẽ:
+      * Ngày < TODAY: chỉ trạng thái kết thúc (COMPLETED / CANCELLED / NO_SHOW), 0 lịch treo ghế.
+      * Ngày == TODAY (NOW = 14:30): ca sáng COMPLETED/CANCELLED/NO_SHOW; đang cắt IN_PROGRESS;
+        sắp cắt CHECKED_IN/CONFIRMED; chiều tối CONFIRMED/PENDING_CONFIRMATION.
+      * Ngày > TODAY: chỉ CONFIRMED / PENDING_CONFIRMATION / CANCELLED (0 CHECKED_IN/IN_PROGRESS/COMPLETED/NO_SHOW).
+      * Không trùng giờ trên cùng 1 thợ, không vượt khung ca sáng (09:00-13:00) / chiều tối (14:00-21:00).
+      * BranchInventories khớp 100% tổng sổ cái InventoryTransactions (>= 0).
+      * Customers.CompletedBookingCount khớp 100% số lịch COMPLETED thực tế.
 
-Quy mô mặc định: 3 chi nhánh, 1 Admin, 3 BM, 6 Staff, 15 Barber, 20 khách có tài khoản + 15 khách vãng lai,
-10 dịch vụ, 23 sản phẩm; phần còn lại (~10.000 giá trị trường) rơi vào lịch hẹn, hóa đơn, thanh toán,
-ca làm, điểm danh, kho...  Kết quả cố định (seed ngẫu nhiên cố định) nên chạy lại ra đúng file cũ.
-Chỉ dùng thư viện chuẩn của Python.
+Cách chạy:
+  python gen_sample_data.py                        # mặc định TODAY=2026-12-17, ~100.000 Payments
+  python gen_sample_data.py --today 2026-12-17 --target-payments 100000
 """
 import argparse
 import datetime as dt
-import hashlib
 import os
 import random
 from collections import defaultdict
@@ -22,10 +30,11 @@ from collections import defaultdict
 HASH = '$2a$11$QspKmpwzVABNlek50O.6O.Lyfm6kawCxDqy9ntDpxiPqqCTXFz4PW'  # BCrypt cost 11 của "Admin@123"
 
 ap = argparse.ArgumentParser()
-ap.add_argument('--today', default='2026-12-15')
-ap.add_argument('--now', default='14:30', help='giờ "hiện tại" trong ngày today (HH:MM)')
-ap.add_argument('--bookings', type=int, default=54)
-ap.add_argument('--seed', type=int, default=20261215)
+ap.add_argument('--today', default='2026-12-17')
+ap.add_argument('--now', default='14:30', help='giờ hiện tại trong ngày today (HH:MM)')
+ap.add_argument('--target-payments', type=int, default=100000)
+ap.add_argument('--customers', type=int, default=3000)
+ap.add_argument('--seed', type=int, default=20261217)
 ap.add_argument('--out', default=os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '03_seed_sample_data.sql'))
 args = ap.parse_args()
 
@@ -34,12 +43,38 @@ TODAY = dt.date.fromisoformat(args.today)
 hh, mm = (int(x) for x in args.now.split(':'))
 NOW = dt.datetime.combine(TODAY, dt.time(hh, mm))
 MONDAY = TODAY - dt.timedelta(days=TODAY.weekday())
-WEEKS = [MONDAY - dt.timedelta(days=7), MONDAY]        # tuần trước + tuần này: đã PUBLISHED
-OPEN_WEEK = MONDAY + dt.timedelta(days=7)               # tuần sau: đang OPEN đăng ký ca
+
+HO = ['Nguyễn', 'Trần', 'Lê', 'Phạm', 'Hoàng', 'Huỳnh', 'Phan', 'Vũ', 'Võ', 'Đặng', 'Bùi', 'Đỗ', 'Hồ', 'Ngô', 'Dương', 'Lý']
+DEM = ['Văn', 'Minh', 'Quốc', 'Anh', 'Đức', 'Gia', 'Tuấn', 'Hoàng', 'Thanh', 'Hữu', 'Đình', 'Trung', 'Bảo', 'Khánh', 'Nhật']
+TEN = ['Nam', 'Hùng', 'Dũng', 'Tuấn', 'Khang', 'Phúc', 'Long', 'Khoa', 'Huy', 'Đạt', 'Phong', 'Tài', 'Việt', 'Cường', 'Sơn',
+       'Bình', 'Kiên', 'Lâm', 'Quân', 'Thịnh', 'Vinh', 'Hiếu', 'Nghĩa', 'Trung', 'Toàn', 'Nhân', 'Khôi', 'Hải', 'Tùng', 'An']
+
+BARBER_NOTES = [
+    'Tóc dày, cắt fade thấp 0.5, tỉa mỏng phần đỉnh',
+    'Khách thích side part 7/3, không cạo sát mai',
+    'Da đầu hơi nhạy cảm, dùng dầu gội dịu nhẹ',
+    'Tóc xoăn tự nhiên, giữ độ dài mái 4cm',
+    'Undercut gọn 2 bên, vuốt sáp mờ',
+    'Tóc mỏng, sấy phồng nhẹ, không dùng gôm cứng',
+    'Buzz cut 6mm đều, cạo viền sắc nét',
+    'Khách quen thích cắt nhanh 40p, ít nói chuyện',
+]
+DISCOUNT_REASONS = [
+    'Voucher giấy khách hàng thân thiết',
+    'Ưu đãi sinh nhật thành viên',
+    'Phiếu giảm giá khai trương tháng',
+    'Voucher đối tác doanh nghiệp',
+]
+ALLERGY_POOL = [
+    ('Thuốc tẩy, Amoniac', 'Da đầu nhạy cảm với thuốc tẩy mạnh'),
+    ('Paraben, Hương liệu', 'Tránh dầu gội nhiều hương liệu'),
+    ('Thuốc uốn lạnh', 'Từng kích ứng khi uốn lạnh'),
+    ('Thuốc nhuộm PPD', 'Chỉ dùng thuốc nhuộm hữu cơ'),
+]
 
 
-def D(days=0, h=0, m=0):
-    return dt.datetime.combine(TODAY, dt.time(0, 0)) + dt.timedelta(days=days, hours=h, minutes=m)
+def rand_name():
+    return f'{rnd.choice(HO)} {rnd.choice(DEM)} {rnd.choice(TEN)}'
 
 
 def q(v):
@@ -50,790 +85,806 @@ def q(v):
     if isinstance(v, int):
         return str(v)
     if isinstance(v, dt.datetime):
-        return "'%s'" % v.strftime('%Y-%m-%dT%H:%M:%S')
+        return f"'{v.strftime('%Y-%m-%dT%H:%M:%S')}'"
     if isinstance(v, dt.date):
-        return "'%s'" % v.isoformat()
+        return f"'{v.isoformat()}'"
     if isinstance(v, dt.time):
-        return "'%s'" % v.strftime('%H:%M:%S')
-    return "N'%s'" % str(v).replace("'", "''")
+        return f"'{v.strftime('%H:%M:%S')}'"
+    s = str(v).replace("'", "''")
+    return f"N'{s}'"
 
 
-out, stats = [], {}
-
-
-def emit(table, cols, rows, identity=False, chunk=150):
+def write_table(f, table, cols, rows, identity=False, chunk=500, go_every=2000):
     if not rows:
         return
-    for r in rows:
-        assert len(r) == len(cols), (table, len(r), len(cols), r)
-    stats[table] = (len(rows), len(cols))
-    out.append('-- %s: %d dòng x %d cột' % (table, len(rows), len(cols)))
+    f.write(f'-- {table}: {len(rows)} dòng x {len(cols)} cột\n')
+    col_list = ', '.join(cols)
     if identity:
-        out.append('SET IDENTITY_INSERT dbo.%s ON;' % table)
+        f.write(f'SET IDENTITY_INSERT dbo.{table} ON;\n')
+    in_batch = 0
     for i in range(0, len(rows), chunk):
         part = rows[i:i + chunk]
-        out.append('INSERT INTO dbo.%s (%s) VALUES' % (table, ', '.join(cols)))
-        out.append(',\n'.join('  (' + ', '.join(q(v) for v in r) + ')' for r in part) + ';')
+        f.write(f'INSERT INTO dbo.{table} ({col_list}) VALUES\n')
+        f.write(',\n'.join('(' + ','.join(q(v) for v in r) + ')' for r in part))
+        f.write(';\n')
+        in_batch += len(part)
+        if in_batch >= go_every and (i + chunk) < len(rows):
+            if identity:
+                f.write(f'SET IDENTITY_INSERT dbo.{table} OFF;\n')
+            f.write('GO\n')
+            if identity:
+                f.write(f'SET IDENTITY_INSERT dbo.{table} ON;\n')
+            in_batch = 0
     if identity:
-        out.append('SET IDENTITY_INSERT dbo.%s OFF;' % table)
-    out.append('')
+        f.write(f'SET IDENTITY_INSERT dbo.{table} OFF;\n')
+    f.write('GO\n\n')
 
 
-def hexid(prefix, n, length=6):
-    return hashlib.sha1(('%s-%d-%d' % (prefix, n, args.seed)).encode()).hexdigest()[:length].upper()
+def main():
+    # =========================================================================
+    # 1. CHI NHÁNH (2)
+    # =========================================================================
+    created_base = dt.datetime(2023, 12, 1, 9, 0, 0)
+    branches = [
+        (1, 'CN-Q1', 'Phantom Barber Quận 1', '128 Lý Tự Trọng, P. Bến Thành, Q.1, TP.HCM', '02838220001',
+         dt.time(9, 0), dt.time(21, 0), None, None, None, None, None, True, created_base, created_base),
+        (2, 'CN-TD', 'Phantom Barber Thảo Điền', '42 Xuân Thủy, P. Thảo Điền, TP. Thủ Đức, TP.HCM', '02838220002',
+         dt.time(9, 0), dt.time(21, 0), None, None, None, None, None, True, created_base, created_base),
+    ]
 
+    # =========================================================================
+    # 2. NHÂN SỰ (1 Admin + 2 BM + 4 Staff + 10 Barber = 17) & 3.000 KHÁCH
+    # =========================================================================
+    users = []
+    # 1 Admin
+    users.append((1, 'ADMIN', None, 'Nguyễn Hoàng Minh', '0900000001', 'admin@phantombarber.vn', HASH, None, 0, None, True, created_base, created_base))
+    # 2 Branch Managers
+    users.append((2, 'BRANCH_MANAGER', 1, 'Trần Quốc Bảo', '0900000011', 'bm.q1@phantombarber.vn', HASH, None, 0, None, True, created_base, created_base))
+    users.append((3, 'BRANCH_MANAGER', 2, 'Lê Anh Tuấn', '0900000012', 'bm.td@phantombarber.vn', HASH, None, 0, None, True, created_base, created_base))
+    # 4 Staff (2/branch)
+    staff_specs = [
+        (4, 1, 'Phạm Thanh Thảo', '0900000021', 'staff1.q1@phantombarber.vn'),
+        (5, 1, 'Võ Minh Ngọc', '0900000022', 'staff2.q1@phantombarber.vn'),
+        (6, 2, 'Đặng Thu Hà', '0900000023', 'staff1.td@phantombarber.vn'),
+        (7, 2, 'Bùi Khánh Linh', '0900000024', 'staff2.td@phantombarber.vn'),
+    ]
+    for uid, bid, name, phone, email in staff_specs:
+        users.append((uid, 'STAFF', bid, name, phone, email, HASH, None, 0, None, True, created_base, created_base))
 
-# ---------------------------------------------------------------------------------------------
-# 1. CHI NHÁNH
-# ---------------------------------------------------------------------------------------------
-BRANCHES = [
-    (1, 'PB-Q1', 'Phantom Barber Quận 1', '88 Lê Lợi, Phường Bến Thành, Quận 1, TP.HCM', '02838220001'),
-    (2, 'PB-TD', 'Phantom Barber Thảo Điền', '24 Xuân Thủy, Thảo Điền, TP. Thủ Đức, TP.HCM', '02838220002'),
-    (3, 'PB-BT', 'Phantom Barber Bình Thạnh', '152 Điện Biên Phủ, Phường 25, Quận Bình Thạnh, TP.HCM', '02838220003'),
-]
-BRANCH_IDS = [b[0] for b in BRANCHES]
+    # 10 Barbers (5/branch: 1 MASTER, 2 SENIOR, 2 JUNIOR)
+    barber_specs = [
+        (8,  1, 'MASTER', 'Nguyễn Đức Hùng',  '0900000101', 'Master Barber 9 năm kinh nghiệm, chuyên Classic & Fade.'),
+        (9,  1, 'SENIOR', 'Trần Gia Huy',     '0900000102', 'Senior Barber chuyên Textured, Undercut & Uốn tạo kiểu.'),
+        (10, 1, 'SENIOR', 'Lê Minh Khang',    '0900000103', 'Senior Barber chuyên Nhuộm thời trang & Skin Fade.'),
+        (11, 1, 'JUNIOR', 'Phạm Tuấn Đạt',    '0900000104', 'Barber trẻ tỉ mỉ, chuyên cắt gọn công sở & gội dưỡng sinh.'),
+        (12, 1, 'JUNIOR', 'Hoàng Trung Kiên', '0900000105', 'Barber trẻ năng động, chuyên Crop & Side Part.'),
+        (13, 2, 'MASTER', 'Vũ Quốc Việt',     '0900000106', 'Master Barber 10 năm kinh nghiệm, chuyên Grooming & Tẩy nhuộm.'),
+        (14, 2, 'SENIOR', 'Đỗ Hải Phong',     '0900000107', 'Senior Barber chuyên Pompadour & Uốn Premlock.'),
+        (15, 2, 'SENIOR', 'Hồ Nhật Quang',    '0900000108', 'Senior Barber chuyên Fade Châu Âu & chăm sóc râu.'),
+        (16, 2, 'JUNIOR', 'Ngô Bảo Long',     '0900000109', 'Barber trẻ chuyên Layer nam & gội thư giãn.'),
+        (17, 2, 'JUNIOR', 'Dương Minh Quân',  '0900000110', 'Barber trẻ chuyên Buzz Cut & Fade sạch.'),
+    ]
+    barbers = []
+    barbers_by_branch = {1: [], 2: []}
+    staff_by_branch = {1: [4, 5], 2: [6, 7]}
+    bm_by_branch = {1: 2, 2: 3}
 
-# ---------------------------------------------------------------------------------------------
-# 2. NGƯỜI DÙNG
-# ---------------------------------------------------------------------------------------------
-MANAGER_NAMES = ['Trần Minh Quân', 'Lê Thị Hồng Nhung', 'Phạm Quốc Bảo']
-STAFF_NAMES = ['Nguyễn Thu Hà', 'Võ Ngọc Anh', 'Đặng Khánh Linh', 'Bùi Mai Phương', 'Hoàng Gia Hân', 'Lý Thanh Tâm']
-BARBER_NAMES = [
-    'Phạm Hoàng Long', 'Nguyễn Đức Thịnh', 'Trần Tuấn Kiệt', 'Lê Minh Khoa', 'Võ Anh Tuấn',
-    'Đỗ Quang Huy', 'Ngô Bảo Châu', 'Dương Thế Vinh', 'Phan Nhật Nam', 'Huỳnh Gia Bảo',
-    'Mai Văn Thắng', 'Lâm Hữu Phước', 'Tạ Quốc Việt', 'Châu Thiên Ân', 'Trịnh Xuân Hiếu',
-]
-CUSTOMER_NAMES = [
-    'Hoàng Văn Khải', 'Nguyễn Thanh Sơn', 'Lê Hữu Nghĩa', 'Trần Đình Phúc', 'Phạm Gia Huy',
-    'Vũ Minh Triết', 'Đinh Công Danh', 'Bùi Quốc Anh', 'Cao Nhật Minh', 'Lương Tấn Tài',
-    'Hồ Đăng Khoa', 'Tô Thành Đạt', 'Kiều Bảo Long', 'Âu Dương Khang', 'Quách Tuấn Vĩ',
-    'Thái Bình Dương', 'Từ Nhật Hào', 'Mạc Thiên Phú', 'La Quốc Hưng', 'Giang Hải Đăng',
-]
-GUEST_NAMES = [
-    'Anh Tiến', 'Anh Dũng', 'Chị Mai (đặt cho chồng)', 'Anh Hậu', 'Bạn Khôi', 'Anh Lộc', 'Anh Sang', 'Anh Thông',
-    'Bạn Nhân', 'Anh Quý', 'Anh Trí', 'Bạn Phát', 'Anh Hiển', 'Anh Vỹ', 'Anh Đông',
-]
-BIOS = {
-    'MASTER': 'Master Barber hơn 8 năm kinh nghiệm, chuyên classic, fade và tư vấn dáng mặt.',
-    'SENIOR': 'Senior Barber 4 năm kinh nghiệm, mạnh về texture, undercut và tạo kiểu hằng ngày.',
-    'JUNIOR': 'Junior Barber đang hoàn thiện kỹ thuật cắt cơ bản, nhiệt tình và tỉ mỉ.',
-}
-TIERS = ['MASTER', 'SENIOR', 'SENIOR', 'JUNIOR', 'JUNIOR']
+    for uid, bid, tier, name, phone, bio in barber_specs:
+        email = f'barber{uid}@phantombarber.vn'
+        users.append((uid, 'BARBER', bid, name, phone, email, HASH, None, 0, None, True, created_base, created_base))
+        barbers.append((uid, tier, bio, True, created_base, created_base))
+        barbers_by_branch[bid].append((uid, tier))
 
-users = []          # (UserId, Role, BranchId, FullName, Phone, Email, ...)
-user_info = {}      # id -> dict
-ADMIN_ID = 1
-MANAGER = {}        # branch -> user id
-STAFF = defaultdict(list)
-BARBERS = defaultdict(list)
+    # 3.000 Customers: 2.000 có tài khoản (UserId 18..2017) + 1.000 Guest/Walk-in (UserId NULL)
+    total_customers = args.customers
+    acct_customers = int(total_customers * 2 // 3)
+    customers = []
+    cust_is_account = {}
+    cust_has_allergy = {}
+    cust_home_branch = {}
 
+    for cid in range(1, total_customers + 1):
+        name = rand_name()
+        c_created = dt.datetime(2023, 12, 15, 9, 0) + dt.timedelta(days=rnd.randint(0, 700))
+        if c_created > NOW:
+            c_created = NOW - dt.timedelta(days=1)
+        allergy_tags, allergy_note = (None, None)
+        if rnd.random() < 0.08:
+            allergy_tags, allergy_note = rnd.choice(ALLERGY_POOL)
+            cust_has_allergy[cid] = True
+        else:
+            cust_has_allergy[cid] = False
+        cust_home_branch[cid] = 1 if (cid % 2 == 1) else 2
 
-def add_user(uid, role, branch, name, phone, email, created):
-    users.append((uid, role, branch, name, phone, email, HASH, None, 0, None, True, created, created))
-    user_info[uid] = dict(role=role, branch=branch, name=name, phone=phone)
+        if cid <= acct_customers:
+            uid = 17 + cid
+            phone = f'0900{100000 + cid:06d}'
+            email = f'khach{cid}@example.vn' if cid <= 500 else None
+            users.append((uid, 'CUSTOMER', None, name, phone, email, HASH, None, 0, None, True, c_created, c_created))
+            customers.append([cid, uid, None, None, allergy_tags, allergy_note, 0, None, c_created, c_created])
+            cust_is_account[cid] = True
+        else:
+            g_idx = cid - acct_customers
+            g_phone = f'0910{g_idx:06d}'
+            customers.append([cid, None, name, g_phone, allergy_tags, allergy_note, 0, None, c_created, c_created])
+            cust_is_account[cid] = False
 
+    # =========================================================================
+    # 3. DỊCH VỤ (10), KỸ NĂNG THỢ & SẢN PHẨM (18)
+    # =========================================================================
+    # Categories từ 02_seed_reference_v4_3.sql: 1-3 SERVICE, 4-6 PRODUCT
+    services = [
+        (1,  1, 'Cắt tóc Classic',                'Cắt thiết kế theo dáng mặt, gội xả sạch',            None, 40,  150000, False, True, created_base, created_base),
+        (2,  1, 'Cắt + Gội + Tạo kiểu Signature', 'Combo trọn gói cắt, gội massage, sấy tạo kiểu',      None, 60,  250000, False, True, created_base, created_base),
+        (3,  1, 'Cạo râu Khăn nóng',              'Ủ khăn nóng tinh dầu, cạo sát và dưỡng ẩm sau cạo',  None, 20,   80000, False, True, created_base, created_base),
+        (4,  1, 'Fade & Line-up Chuyên sâu',      'Skin fade sắc nét kèm chỉnh viền trán và gáy',        None, 40,  180000, False, True, created_base, created_base),
+        (5,  2, 'Uốn Premlock / Textured',        'Uốn tạo phồng tự nhiên, giữ nếp 2-3 tháng',           None, 80,  450000, True,  True, created_base, created_base),
+        (6,  2, 'Nhuộm Thời trang',               'Nhuộm màu thời trang kèm dưỡng phục hồi',             None, 60,  380000, True,  True, created_base, created_base),
+        (7,  2, 'Tẩy & Nhuộm Platinum',           'Nâng tông và nhuộm màu sáng (chỉ Senior/Master)',     None, 100, 650000, True,  True, created_base, created_base),
+        (8,  3, 'Gội đầu Dưỡng sinh',             'Gội thảo dược, bấm huyệt cổ vai gáy thư giãn',       None, 40,  140000, False, True, created_base, created_base),
+        (9,  3, 'Chăm sóc da mặt Nam giới',       'Làm sạch sâu, hút bã nhờn, đắp mặt nạ cấp ẩm',        None, 40,  220000, False, True, created_base, created_base),
+        (10, 3, 'Tẩy tế bào chết & Đắp mặt nạ',   'Tẩy tế bào chết nhẹ dịu và đắp mặt nạ đất sét',      None, 20,   90000, False, True, created_base, created_base),
+    ]
+    svc_map = {s[0]: s for s in services}
 
-add_user(1, 'ADMIN', None, 'Nguyễn Quản Trị', '0900000001', 'admin@phantombarber.vn', D(-150, 9))
-for i, b in enumerate(BRANCH_IDS):
-    uid = 2 + i
-    MANAGER[b] = uid
-    add_user(uid, 'BRANCH_MANAGER', b, MANAGER_NAMES[i], '09000000%02d' % (11 + i),
-             'manager.%s@phantombarber.vn' % BRANCHES[i][1][3:].lower(), D(-140, 9))
-for i, b in enumerate(BRANCH_IDS):
-    for j in range(2):
-        uid = 5 + i * 2 + j
-        STAFF[b].append(uid)
-        add_user(uid, 'STAFF', b, STAFF_NAMES[i * 2 + j], '09000000%02d' % (21 + i * 2 + j),
-                 'staff.%s%s@phantombarber.vn' % (BRANCHES[i][1][3:].lower(), 'ab'[j]), D(-130, 9))
-BARBER_TIER = {}
-for i, b in enumerate(BRANCH_IDS):
-    for j in range(5):
-        uid = 11 + i * 5 + j
-        BARBERS[b].append(uid)
-        BARBER_TIER[uid] = TIERS[j]
-        add_user(uid, 'BARBER', b, BARBER_NAMES[i * 5 + j], '0900000%03d' % (101 + i * 5 + j),
-                 'barber.%s.%d@phantombarber.vn' % (BRANCHES[i][1][3:].lower(), j + 1), D(-120, 9))
-CUSTOMER_USER = {}   # customerId -> userId
-for k in range(20):
-    uid = 26 + k
-    CUSTOMER_USER[k + 1] = uid
-    add_user(uid, 'CUSTOMER', None, CUSTOMER_NAMES[k], '0900001%03d' % (k + 1), 'khach%02d@example.vn' % (k + 1),
-             D(-rnd.randint(30, 110), rnd.randint(8, 20)))
-ALL_BARBERS = [u for b in BRANCH_IDS for u in BARBERS[b]]
-STAFF_AND_BARBER = {b: STAFF[b] + BARBERS[b] for b in BRANCH_IDS}
+    barber_services = []
+    barber_allowed_svcs = {}
+    for uid, bid, tier, _, _, _ in barber_specs:
+        allowed = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10] if tier in ('MASTER', 'SENIOR') else [1, 2, 3, 4, 5, 6, 8, 9, 10]
+        barber_allowed_svcs[uid] = allowed
+        for sid in allowed:
+            barber_services.append((uid, sid))
 
-# ---------------------------------------------------------------------------------------------
-# 3. DANH MỤC, DỊCH VỤ, SẢN PHẨM  (CategoryId 1-6, ShiftId 1-2 do 02_seed_reference tạo)
-# ---------------------------------------------------------------------------------------------
-SERVICES = {   # id: (cat, name, desc, image, minutes, price, chem)
-    1: (1, 'Cạo râu khăn nóng', 'Cạo râu chuẩn cổ điển kèm khăn nóng tinh dầu.', '/images/svc-shave.jpg', 20, 120000, False),
-    2: (3, 'Gội đầu massage', 'Gội đầu thư giãn kết hợp massage da đầu 15 phút.', '/images/svc-wash.jpg', 20, 80000, False),
-    3: (1, 'Cắt tóc nam cơ bản', 'Cắt tóc theo form có sẵn, vuốt gọn và tạo kiểu nhanh.', '/images/svc-basic-cut.jpg', 40, 150000, False),
-    4: (1, 'Phantom Signature Cut', 'Tư vấn dáng mặt, cắt fade/classic, gội xả thư giãn và tạo kiểu.', '/images/svc-signature-cut.jpg', 40, 220000, False),
-    5: (1, 'Combo Cắt + Gội + Cạo mặt', 'Gói chăm sóc toàn diện 60 phút dành cho quý ông.', '/images/svc-combo.jpg', 60, 320000, False),
-    6: (1, 'Cắt tóc trẻ em', 'Cắt tóc cho bé dưới 12 tuổi, nhẹ nhàng và an toàn.', '/images/svc-kids.jpg', 20, 100000, False),
-    7: (3, 'Lấy ráy tai & chăm sóc da mặt', 'Lấy ráy tai êm ái và đắp mặt nạ làm sạch da.', '/images/svc-facial.jpg', 40, 180000, False),
-    8: (2, 'Uốn Premlock', 'Uốn phồng tự nhiên, hóa chất chuyên dụng, cần kiểm tra dị ứng trước khi làm.', '/images/svc-perm.jpg', 80, 650000, True),
-    9: (2, 'Nhuộm thời trang', 'Nhuộm màu thời trang kèm hấp phục hồi, yêu cầu kiểm tra dị ứng.', '/images/svc-dye.jpg', 80, 550000, True),
-    10: (2, 'Tẩy tóc & nhuộm highlight', 'Tẩy và nhuộm highlight theo mảng, thời gian dài, dùng hóa chất mạnh.', '/images/svc-bleach.jpg', 100, 800000, True),
-}
-SKILLS = {'MASTER': list(range(1, 11)), 'SENIOR': list(range(1, 10)), 'JUNIOR': [1, 2, 3, 6, 7]}
+    products = [
+        # Cat 4: Grooming & Sáp vuốt (retail)
+        (1,  4, 'PB-WAX-001', 'Sáp vuốt tóc Phantom Matte Clay 100g',  'Giữ nếp cao, hoàn thiện mờ tự nhiên',      None, 320000, 140000, False, False, True, created_base, created_base),
+        (2,  4, 'PB-POM-002', 'Pomade gốc nước Classic Shine 100g',    'Độ bóng vừa, dễ gội rửa',                  None, 350000, 155000, False, False, True, created_base, created_base),
+        (3,  4, 'PB-SPR-003', 'Gôm xịt giữ nếp Extra Hold 300ml',      'Khóa nếp suốt 12 giờ, không bết',          None, 240000, 100000, False, False, True, created_base, created_base),
+        (4,  4, 'PB-BRD-004', 'Dầu dưỡng râu Cedarwood 30ml',          'Mềm râu, hương gỗ tuyết tùng nam tính',    None, 290000, 120000, False, False, True, created_base, created_base),
+        (5,  4, 'PB-PWD-005', 'Bột tạo phồng Volume Powder 20g',       'Tăng độ phồng tức thì cho tóc mỏng',       None, 210000,  85000, False, False, True, created_base, created_base),
+        (6,  4, 'PB-CMB-006', 'Lược tạo kiểu Carbon Chống tĩnh điện',  'Chịu nhiệt cao khi sấy tạo kiểu',          None, 150000,  55000, False, False, True, created_base, created_base),
+        # Cat 5: Chăm sóc cá nhân (retail)
+        (7,  5, 'PB-SHP-007', 'Dầu gội Bạc hà Thanh mát 500ml',        'Làm sạch sâu da đầu, mát lạnh sảng khoái', None, 280000, 115000, False, False, True, created_base, created_base),
+        (8,  5, 'PB-CLN-008', 'Sữa rửa mặt Than tre Kiềm dầu 150ml',   'Giảm bóng dầu, ngăn ngừa mụn cho nam',     None, 220000,  90000, False, False, True, created_base, created_base),
+        (9,  5, 'PB-SER-009', 'Tinh dầu dưỡng tóc Argan 50ml',         'Phục hồi tóc khô xơ sau uốn nhuộm',        None, 310000, 130000, False, False, True, created_base, created_base),
+        (10, 5, 'PB-PRF-010', 'Nước hoa Mini Noir Wood 15ml',          'Hương gỗ trầm và tiêu đen lịch lãm',       None, 420000, 180000, False, False, True, created_base, created_base),
+        # Cat 6: Phantom Lounge (preorderable)
+        (11, 6, 'PB-LNG-011', 'Old Fashioned Bourbon (18+)',           'Cocktail cổ điển vị bourbon và cam cháy',  None, 160000,  55000, True,  True,  True, created_base, created_base),
+        (12, 6, 'PB-LNG-012', 'Negroni Classic (18+)',                 'Gin, Campari và Sweet Vermouth',           None, 155000,  52000, True,  True,  True, created_base, created_base),
+        (13, 6, 'PB-LNG-013', 'Whiskey Sour (18+)',                    'Whiskey cân bằng vị chanh tươi dịu nhẹ',   None, 150000,  50000, True,  True,  True, created_base, created_base),
+        (14, 6, 'PB-LNG-014', 'Cold Brew Cam Sả',                      'Cà phê ủ lạnh 18 giờ cùng cam vàng',       None,  75000,  22000, False, True,  True, created_base, created_base),
+        (15, 6, 'PB-LNG-015', 'Espresso Tonic',                        'Espresso đậm vị kết hợp tonic mát lạnh',   None,  70000,  20000, False, True,  True, created_base, created_base),
+        (16, 6, 'PB-LNG-016', 'Trà Đào Cam Sả',                        'Thức uống thanh nhiệt không cồn',          None,  65000,  18000, False, True,  True, created_base, created_base),
+        (17, 6, 'PB-LNG-017', 'Croissant Bơ Pháp',                     'Bánh sừng bò nướng giòn mỗi sáng',         None,  55000,  20000, False, True,  True, created_base, created_base),
+        (18, 6, 'PB-LNG-018', 'Brownie Socola Đen',                    'Bánh socola đậm vị dùng kèm cà phê',       None,  60000,  22000, False, True,  True, created_base, created_base),
+    ]
+    prod_map = {p[0]: p for p in products}
+    retail_pids = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+    lounge_pids = [11, 12, 13, 14, 15, 16, 17, 18]
 
-PRODUCTS = {   # id: (cat, sku, name, desc, price, cost, 18+, preorder)
-    1: (4, 'PB-WAX-001', 'Phantom Matte Clay 100g', 'Sáp vuốt tóc giữ nếp mờ tự nhiên, dễ gội rửa.', 320000, 160000, False, False),
-    2: (4, 'PB-WAX-002', 'Pomade Gốc Nước 100g', 'Pomade bóng nhẹ, giữ nếp 8 giờ, gội sạch bằng nước.', 280000, 130000, False, False),
-    3: (4, 'PB-WAX-003', 'Texture Powder 20g', 'Bột tạo phồng chân tóc, không bết dính.', 180000, 80000, False, False),
-    4: (4, 'PB-SPR-001', 'Gôm Xịt Tóc Giữ Nếp 250ml', 'Gôm xịt cứng vừa, không để lại vảy trắng.', 150000, 70000, False, False),
-    5: (4, 'PB-SPR-002', 'Xịt Muối Biển Tạo Phồng 200ml', 'Tạo độ phồng và texture tự nhiên cho tóc mỏng.', 160000, 75000, False, False),
-    6: (4, 'PB-SHP-001', 'Dầu Gội Than Hoạt Tính 300ml', 'Làm sạch sâu da đầu, kiểm soát dầu.', 210000, 95000, False, False),
-    7: (4, 'PB-CND-001', 'Dầu Xả Phục Hồi 300ml', 'Phục hồi tóc hư tổn do uốn nhuộm.', 190000, 85000, False, False),
-    8: (4, 'PB-OIL-001', 'Tinh Dầu Dưỡng Râu 30ml', 'Làm mềm và giữ ẩm cho râu, hương gỗ tuyết tùng.', 240000, 110000, False, False),
-    9: (5, 'PB-CAR-001', 'Sữa Rửa Mặt Than Tre 100ml', 'Làm sạch bã nhờn và bụi bẩn cho da nam.', 130000, 55000, False, False),
-    10: (5, 'PB-CAR-002', 'Kem Dưỡng Ẩm Nam 50g', 'Dưỡng ẩm nhẹ, không gây bóng nhờn.', 220000, 100000, False, False),
-    11: (5, 'PB-CAR-003', 'Dung Dịch Sau Cạo Râu 100ml', 'Làm dịu da sau khi cạo, giảm kích ứng.', 170000, 75000, False, False),
-    12: (5, 'PB-TOL-001', 'Lược Chải Tóc Gỗ Đàn Hương', 'Lược gỗ chống tĩnh điện, bản nhỏ bỏ túi.', 90000, 35000, False, False),
-    13: (5, 'PB-TOL-002', 'Dao Cạo Râu Thép Không Gỉ', 'Dao cạo cán thép kèm hộp, lưỡi thay thế được.', 450000, 230000, False, False),
-    14: (5, 'PB-TOL-003', 'Khăn Lông Barber Cotton', 'Khăn cotton dày dặn, thấm hút tốt.', 120000, 50000, False, False),
-    15: (6, 'PB-DRK-001', 'Cold Brew Tonic', 'Cà phê ủ lạnh kết hợp tonic tươi mát tại Phantom Lounge.', 75000, 25000, False, True),
-    16: (6, 'PB-DRK-002', 'Espresso Nóng', 'Espresso đậm vị, phục vụ nóng.', 45000, 15000, False, True),
-    17: (6, 'PB-DRK-003', 'Trà Đào Cam Sả', 'Trà trái cây thanh mát, ít ngọt.', 65000, 22000, False, True),
-    18: (6, 'PB-DRK-004', 'Nước Suối Lavie 500ml', 'Nước suối đóng chai.', 20000, 8000, False, True),
-    19: (6, 'PB-DRK-005', 'Nước Ép Cam Tươi', 'Cam vắt tươi, không đường.', 70000, 28000, False, True),
-    20: (6, 'PB-BEER-001', 'Bia Craft IPA (18+)', 'Bia thủ công vị đắng nhẹ. Chỉ phục vụ khách từ 18 tuổi.', 95000, 45000, True, True),
-    21: (6, 'PB-CKT-001', 'Smoked Old Fashioned (18+)', 'Cocktail whisky hun khói đặc trưng Phantom Lounge. Chỉ phục vụ khách từ 18 tuổi.', 180000, 65000, True, True),
-    22: (6, 'PB-CKT-002', 'Negroni Phantom (18+)', 'Cocktail gin, vermouth và Campari. Chỉ phục vụ khách từ 18 tuổi.', 170000, 60000, True, True),
-    23: (6, 'PB-SNK-001', 'Snack Hạt Mix', 'Hạt hỗn hợp rang muối nhẹ.', 55000, 20000, False, True),
-}
-RETAIL = [p for p, v in PRODUCTS.items() if v[0] in (4, 5)]
-LOUNGE = [p for p, v in PRODUCTS.items() if v[0] == 6]
-SHIFTS = {1: (dt.time(9, 0), dt.time(13, 0)), 2: (dt.time(14, 0), dt.time(21, 0))}
+    # =========================================================================
+    # 4. SINH LỊCH HẸN, ĐƠN POS/LOUNGE & ~100.000 GIAO DỊCH (PAYMENTS)
+    # =========================================================================
+    # Mục tiêu: ~70% Payments từ BOOKING (COMPLETED), ~30% từ POS (Lounge pre-order + POS bán lẻ)
+    target_payments = args.target_payments
+    target_completed_bookings = int(target_payments * 0.70)
+    target_pos_payments = target_payments - target_completed_bookings
 
-# ---------------------------------------------------------------------------------------------
-# 4. KHÁCH HÀNG
-# ---------------------------------------------------------------------------------------------
-ALLERGY = {3: ('PPD', 'Nhạy cảm với thuốc nhuộm chứa PPD.'), 8: ('AMONIA', 'Da đầu kích ứng với amonia.'),
-           13: ('PPD,LATEX', 'Dị ứng PPD và găng tay latex.')}
-customers = []
-BLOCKED_CUSTOMER = 7
-for k in range(1, 36):
-    reg = k <= 20
-    tag, note = ALLERGY.get(k, (None, None))
-    customers.append([k, CUSTOMER_USER[k] if reg else None,
-                      None if reg else GUEST_NAMES[k - 21], None if reg else '0910000%03d' % (k - 20),
-                      tag, note, 0, None, D(-rnd.randint(25, 100), 10), D(-rnd.randint(0, 20), 10)])
+    # Tính số ngày quá khứ sao cho mỗi ngày 10 thợ nhận ~65 lịch hoàn tất (hợp lý: 6.5 lịch/thợ/ngày)
+    hist_days = max(30, int(target_completed_bookings / 65))
+    start_date = TODAY - dt.timedelta(days=hist_days)
 
-# ---------------------------------------------------------------------------------------------
-# 5. LỊCH LÀM VIỆC (WeeklyRosters / RosterRequirements / WorkSchedules / ShiftRegistrations)
-# ---------------------------------------------------------------------------------------------
-rosters, requirements, schedules, registrations = [], [], [], []
-roster_id = {}   # (branch, week_start) -> id
-rid = 0
-for b in BRANCH_IDS:
-    for w in WEEKS + [OPEN_WEEK]:
-        rid += 1
-        roster_id[(b, w)] = rid
-        published = w in WEEKS
-        pub_at = dt.datetime.combine(w - dt.timedelta(days=4), dt.time(18, 0)) if published else None
-        rosters.append((rid, b, w, dt.datetime.combine(w - dt.timedelta(days=3), dt.time(20, 0)), 4,
-                        'PUBLISHED' if published else 'OPEN', MANAGER[b] if published else None, pub_at,
-                        dt.datetime.combine(w - dt.timedelta(days=10), dt.time(9, 0))))
-        for d in range(7):
-            for s in (1, 2):
-                requirements.append((len(requirements) + 1, rid, w + dt.timedelta(days=d), s,
-                                     3 if d >= 5 else 2, 1))
+    bookings = []
+    booking_services = []
+    orders = []
+    order_items = []
+    payments = []
+    inv_txs = []
+    violations = []
+    completed_count = defaultdict(int)
+    sold_qty = defaultdict(int)
 
-schedule_of = {}      # (user, date) -> (scheduleId, shiftId, branch)
-by_branch_day_shift = defaultdict(list)
-sid = 0
-for b in BRANCH_IDS:
-    people = STAFF_AND_BARBER[b]
-    for wi, w in enumerate(WEEKS):
-        for pi, uid in enumerate(people):
-            for d in range(7):
-                gi = wi * 7 + d
-                if (gi + pi) % 7 in (5, 6):      # mỗi người nghỉ 2 ngày/tuần, xoay vòng
+    booking_id = 0
+    booking_svc_id = 0
+    order_id = 0
+    order_item_id = 0
+    payment_id = 0
+    inv_tx_id = 0
+    violation_id = 0
+    payos_code = 9000000001
+
+    # Phân bổ khách theo phân phối Zipf nhẹ để có khách quen (>1 lần) và khách mới
+    def pick_customer(bid):
+        # 75% chọn khách cùng chi nhánh quen thuộc, 25% ngẫu nhiên toàn chuỗi
+        if rnd.random() < 0.75:
+            cid = rnd.randint(1, total_customers // 2) * 2 - (1 if bid == 1 else 0)
+            if cid > total_customers:
+                cid = total_customers
+        else:
+            cid = rnd.randint(1, total_customers)
+        return cid
+
+    def pick_services_for_barber(barber_uid, max_dur):
+        allowed = barber_allowed_svcs[barber_uid]
+        r = rnd.random()
+        if r < 0.45:
+            sids = [1]
+        elif r < 0.65:
+            sids = [2]
+        elif r < 0.78:
+            sids = [4]
+        elif r < 0.85:
+            sids = [1, 3]
+        elif r < 0.90:
+            sids = [8]
+        elif r < 0.94:
+            sids = [5] if 5 in allowed else [2]
+        elif r < 0.97:
+            sids = [6] if 6 in allowed else [2]
+        elif r < 0.99:
+            sids = [9]
+        else:
+            sids = [7] if 7 in allowed else [2]
+        dur = sum(svc_map[s][5] for s in sids)
+        if dur > max_dur:
+            sids = [1] if max_dur >= 40 else [3]
+            dur = sum(svc_map[s][5] for s in sids)
+        return sids, dur
+
+    def add_booking(bid, barber_uid, start_dt, sids, dur, status, source=None, with_lounge=False):
+        nonlocal booking_id, booking_svc_id, order_id, order_item_id, payment_id, inv_tx_id, violation_id, payos_code
+        booking_id += 1
+        cid = pick_customer(bid)
+        is_acct = cust_is_account[cid]
+        if source is None:
+            if is_acct:
+                source = rnd.choices(['ONLINE_CUSTOMER', 'WALK_IN', 'PHONE'], weights=[70, 20, 10])[0]
+            else:
+                source = rnd.choices(['ONLINE_GUEST', 'WALK_IN', 'PHONE'], weights=[45, 45, 10])[0]
+
+        end_dt = start_dt + dt.timedelta(minutes=dur)
+        subtotal = sum(svc_map[s][6] for s in sids)
+        has_chem = any(svc_map[s][7] for s in sids)
+        chem_ack = bool(has_chem and cust_has_allergy[cid])
+        staff_uid = rnd.choice(staff_by_branch[bid])
+        bm_uid = bm_by_branch[bid]
+
+        discount_amt = 0
+        discount_reason = None
+        discount_by = None
+        if status == 'COMPLETED' and rnd.random() < 0.08:
+            # 8% có voucher (Staff trong trần MIN(30%, 100k), hiếm khi BM duyệt vượt trần)
+            max_staff = min((subtotal * 30) // 100, 100000)
+            if max_staff >= 20000:
+                discount_amt = rnd.choice([20000, 30000, 50000])
+                if discount_amt > max_staff:
+                    discount_amt = (max_staff // 10000) * 10000
+                discount_reason = rnd.choice(DISCOUNT_REASONS)
+                discount_by = staff_uid
+            elif subtotal >= 50000:
+                discount_amt = 20000
+                discount_reason = rnd.choice(DISCOUNT_REASONS)
+                discount_by = bm_uid
+
+        final_amt = subtotal - discount_amt
+        comm_pct = 10 if status == 'COMPLETED' else 0
+        comm_amt = (final_amt * 10) // 100 if status == 'COMPLETED' else 0
+
+        created_at = start_dt - dt.timedelta(minutes=rnd.randint(45, 2880)) if source != 'WALK_IN' else start_dt - dt.timedelta(minutes=rnd.randint(5, 20))
+        if created_at > NOW and start_dt.date() <= TODAY:
+            created_at = NOW - dt.timedelta(minutes=30)
+        elif created_at > NOW:
+            created_at = NOW - dt.timedelta(hours=rnd.randint(1, 48))
+
+        confirmed_at = created_at + dt.timedelta(minutes=10) if status in ('CONFIRMED', 'CHECKED_IN', 'IN_PROGRESS', 'COMPLETED', 'NO_SHOW') and source != 'WALK_IN' else None
+        checked_in_at = start_dt - dt.timedelta(minutes=rnd.randint(3, 12)) if status in ('CHECKED_IN', 'IN_PROGRESS', 'COMPLETED') else None
+        completed_at = end_dt + dt.timedelta(minutes=rnd.randint(0, 8)) if status == 'COMPLETED' else None
+        cancelled_at = start_dt - dt.timedelta(minutes=rnd.randint(30, 360)) if status == 'CANCELLED' else None
+        cancel_reason_id = None
+        if status == 'CANCELLED':
+            cancel_reason_id = rnd.choices([1, 2, 3, 5, 8], weights=[50, 20, 15, 10, 5])[0]
+        elif status == 'NO_SHOW':
+            cancel_reason_id = 7
+
+        guest_tok = f'gst_{booking_id:07d}' if source == 'ONLINE_GUEST' else None
+        barber_note = rnd.choice(BARBER_NOTES) if (status in ('IN_PROGRESS', 'COMPLETED') and rnd.random() < 0.30) else None
+        created_by = staff_uid if source in ('WALK_IN', 'PHONE') else (17 + cid if is_acct else None)
+        updated_at = completed_at or cancelled_at or checked_in_at or confirmed_at or created_at
+        bcode = f'BK-{start_dt.strftime("%Y%m%d")}-{booking_id:06d}'
+
+        bookings.append((
+            booking_id, bcode, None, bid, cid, barber_uid, source, status,
+            start_dt, end_dt, dur, subtotal, discount_amt, discount_reason, discount_by,
+            final_amt, comm_pct, comm_amt, guest_tok, 0, None, None, None,
+            cancel_reason_id, None, barber_note, chem_ack,
+            confirmed_at, checked_in_at, completed_at, cancelled_at,
+            created_by, created_at, updated_at
+        ))
+
+        for s in sids:
+            booking_svc_id += 1
+            sv = svc_map[s]
+            booking_services.append((booking_svc_id, booking_id, s, sv[2], sv[5], sv[6]))
+
+        # Violations trong 90 ngày gần nhất (UPPER_SNAKE_CASE)
+        if status == 'NO_SHOW' and (TODAY - start_dt.date()).days <= 90 and len(violations) < 120:
+            violation_id += 1
+            violations.append((violation_id, cid, booking_id, 'NO_SHOW', False, None, None, None, end_dt))
+        elif status == 'CANCELLED' and cancel_reason_id == 3 and (TODAY - start_dt.date()).days <= 90 and len(violations) < 120:
+            violation_id += 1
+            violations.append((violation_id, cid, booking_id, 'LATE_CANCEL', False, None, None, None, cancelled_at))
+
+        if status == 'COMPLETED':
+            completed_count[cid] += 1
+            payment_id += 1
+            method = 'PAYOS' if rnd.random() < 0.48 else 'CASH'
+            pcode = None
+            if method == 'PAYOS':
+                pcode = payos_code
+                payos_code += 1
+            payments.append((
+                payment_id, bid, booking_id, None, 'BOOKING', method, 'PAID',
+                final_amt, pcode, completed_at, staff_uid, completed_at
+            ))
+
+            if with_lounge:
+                order_id += 1
+                pid = rnd.choice(lounge_pids)
+                prod = prod_map[pid]
+                qty = 1 if rnd.random() < 0.85 else 2
+                o_sub = prod[6] * qty
+                age18 = bool(prod[8])
+                ocode = f'ORD-{completed_at.strftime("%Y%m%d")}-{order_id:06d}'
+                orders.append((
+                    order_id, ocode, bid, booking_id, staff_uid, cid, 'COMPLETED',
+                    age18, o_sub, 0, None, None, o_sub, completed_at
+                ))
+                order_item_id += 1
+                order_items.append((order_item_id, order_id, pid, prod[3], qty, prod[6], prod[7], 'Ít đá' if not age18 else None))
+                sold_qty[(bid, pid)] += qty
+                inv_tx_id += 1
+                inv_txs.append((inv_tx_id, bid, pid, 'SALE', -qty, ocode, 'Bán lẻ Lounge pre-order', staff_uid, completed_at))
+                payment_id += 1
+                pcode2 = None
+                if method == 'PAYOS':
+                    pcode2 = payos_code
+                    payos_code += 1
+                payments.append((
+                    payment_id, bid, None, order_id, 'POS', method, 'PAID',
+                    o_sub, pcode2, completed_at, staff_uid, completed_at
+                ))
+        elif with_lounge and status in ('PENDING_CONFIRMATION', 'CONFIRMED', 'CHECKED_IN', 'IN_PROGRESS'):
+            order_id += 1
+            pid = rnd.choice(lounge_pids)
+            prod = prod_map[pid]
+            o_sub = prod[6]
+            o_status = 'LOUNGE_SERVED' if status == 'IN_PROGRESS' else 'PREORDER_PENDING'
+            ocode = f'ORD-{created_at.strftime("%Y%m%d")}-{order_id:06d}'
+            orders.append((
+                order_id, ocode, bid, booking_id, None, cid, o_status,
+                bool(prod[8]), o_sub, 0, None, None, o_sub, created_at
+            ))
+            order_item_id += 1
+            order_items.append((order_item_id, order_id, pid, prod[3], 1, prod[6], prod[7], None))
+
+        return booking_id
+
+    # --- 4A. LỊCH QUÁ KHỨ: chạy lùi từ TODAY - 1 đến khi đủ target_completed_bookings (0 khoảng trống sát hôm nay) ---
+    lounge_orders_created = 0
+    target_lounge_orders = int(target_pos_payments * 0.35)
+    lounge_prob = target_lounge_orders / max(1, target_completed_bookings)
+    completed_bookings_count = 0
+
+    cur_date = TODAY - dt.timedelta(days=1)
+    earliest_date = cur_date
+    while completed_bookings_count < target_completed_bookings:
+        earliest_date = cur_date
+        for bid in (1, 2):
+            for barber_uid, _ in barbers_by_branch[bid]:
+                # Ca Sáng: 09:00..13:00 (240p)
+                t = dt.datetime.combine(cur_date, dt.time(9, 0))
+                end_m = dt.datetime.combine(cur_date, dt.time(13, 0))
+                while t < end_m:
+                    rem = int((end_m - t).total_seconds() // 60)
+                    if rem < 20:
+                        break
+                    if rnd.random() < 0.35:
+                        t += dt.timedelta(minutes=20)
+                        continue
+                    sids, dur = pick_services_for_barber(barber_uid, rem)
+                    st = rnd.choices(['COMPLETED', 'CANCELLED', 'NO_SHOW'], weights=[93, 4.5, 2.5])[0]
+                    wl = (st == 'COMPLETED' and rnd.random() < lounge_prob)
+                    if st == 'COMPLETED':
+                        completed_bookings_count += 1
+                    if wl:
+                        lounge_orders_created += 1
+                    add_booking(bid, barber_uid, t, sids, dur, st, with_lounge=wl)
+                    t += dt.timedelta(minutes=dur + rnd.choice([0, 0, 20]))
+
+                # Ca Chiều-Tối: 14:00..21:00 (420p)
+                t = dt.datetime.combine(cur_date, dt.time(14, 0))
+                end_e = dt.datetime.combine(cur_date, dt.time(21, 0))
+                while t < end_e:
+                    rem = int((end_e - t).total_seconds() // 60)
+                    if rem < 20:
+                        break
+                    if rnd.random() < 0.40:
+                        t += dt.timedelta(minutes=20)
+                        continue
+                    sids, dur = pick_services_for_barber(barber_uid, rem)
+                    st = rnd.choices(['COMPLETED', 'CANCELLED', 'NO_SHOW'], weights=[93, 4.5, 2.5])[0]
+                    wl = (st == 'COMPLETED' and rnd.random() < lounge_prob)
+                    if st == 'COMPLETED':
+                        completed_bookings_count += 1
+                    if wl:
+                        lounge_orders_created += 1
+                    add_booking(bid, barber_uid, t, sids, dur, st, with_lounge=wl)
+                    t += dt.timedelta(minutes=dur + rnd.choice([0, 20, 20]))
+        cur_date -= dt.timedelta(days=1)
+
+    start_date = earliest_date
+    hist_days = max(1, (TODAY - start_date).days)
+
+    # --- 4B. NGÀY HÔM NAY (TODAY, NOW = 14:30): ĐỦ 7 TRẠNG THÁI HỢP LÝ ---
+    for bid in (1, 2):
+        b_list = [u for u, _ in barbers_by_branch[bid]]
+        # Ca sáng (09:00-12:20): COMPLETED hoặc NO_SHOW/CANCELLED
+        for idx, b_uid in enumerate(b_list):
+            add_booking(bid, b_uid, dt.datetime.combine(TODAY, dt.time(9, 20)), [1], 40, 'COMPLETED', with_lounge=(idx == 0))
+            add_booking(bid, b_uid, dt.datetime.combine(TODAY, dt.time(10, 40)), [2], 60, 'COMPLETED' if idx < 4 else 'NO_SHOW')
+        # Đang cắt tại NOW=14:30: IN_PROGRESS (14:00-15:00 hoặc 14:20-15:00)
+        add_booking(bid, b_list[0], dt.datetime.combine(TODAY, dt.time(14, 0)), [2], 60, 'IN_PROGRESS', with_lounge=True)
+        add_booking(bid, b_list[1], dt.datetime.combine(TODAY, dt.time(14, 20)), [1], 40, 'IN_PROGRESS')
+        add_booking(bid, b_list[2], dt.datetime.combine(TODAY, dt.time(14, 20)), [4], 40, 'IN_PROGRESS', source='WALK_IN')
+        # Khách đã đến quầy chờ: CHECKED_IN (14:40 / 15:00)
+        add_booking(bid, b_list[3], dt.datetime.combine(TODAY, dt.time(14, 40)), [1], 40, 'CHECKED_IN', with_lounge=True)
+        add_booking(bid, b_list[4], dt.datetime.combine(TODAY, dt.time(15, 0)), [4], 40, 'CHECKED_IN', source='WALK_IN')
+        # Chiều tối: CONFIRMED & PENDING_CONFIRMATION
+        add_booking(bid, b_list[0], dt.datetime.combine(TODAY, dt.time(16, 0)), [1], 40, 'CONFIRMED', source='PHONE')
+        add_booking(bid, b_list[1], dt.datetime.combine(TODAY, dt.time(16, 40)), [2], 60, 'CONFIRMED', with_lounge=True)
+        add_booking(bid, b_list[2], dt.datetime.combine(TODAY, dt.time(17, 20)), [1], 40, 'PENDING_CONFIRMATION', source='ONLINE_GUEST')
+        add_booking(bid, b_list[3], dt.datetime.combine(TODAY, dt.time(18, 0)), [4], 40, 'PENDING_CONFIRMATION', source='ONLINE_CUSTOMER')
+        add_booking(bid, b_list[4], dt.datetime.combine(TODAY, dt.time(19, 0)), [2], 60, 'CONFIRMED')
+
+    # --- 4C. NGÀY TƯƠNG LAI (TODAY + 1 .. TODAY + 7): CHỈ CONFIRMED / PENDING_CONFIRMATION ---
+    for d_off in range(1, 8):
+        f_date = TODAY + dt.timedelta(days=d_off)
+        for bid in (1, 2):
+            for b_uid, _ in barbers_by_branch[bid]:
+                for h in (10, 15, 18):
+                    if rnd.random() < 0.45:
+                        st = 'CONFIRMED' if rnd.random() < 0.72 else 'PENDING_CONFIRMATION'
+                        add_booking(bid, b_uid, dt.datetime.combine(f_date, dt.time(h, 0)), [1], 40, st, with_lounge=(rnd.random() < 0.15))
+
+    # --- 4D. ĐƠN BÁN LẺ POS ĐỘC LẬP ĐỂ ĐẠT ĐÚNG ~100.000 PAYMENTS ---
+    remaining_payments = max(1000, target_payments - len(payments))
+    for i in range(remaining_payments):
+        bid = 1 if (i % 2 == 0) else 2
+        staff_uid = rnd.choice(staff_by_branch[bid])
+        cid = pick_customer(bid) if rnd.random() < 0.65 else None
+        day_off = rnd.randint(1, hist_days)
+        o_dt = dt.datetime.combine(TODAY - dt.timedelta(days=day_off), dt.time(rnd.randint(9, 20), rnd.choice([0, 15, 30, 45])))
+        n_items = 1 if rnd.random() < 0.72 else 2
+        chosen_pids = rnd.sample(retail_pids, n_items)
+        o_sub = 0
+        o_lines = []
+        for pid in chosen_pids:
+            prod = prod_map[pid]
+            qty = 1 if rnd.random() < 0.85 else 2
+            o_sub += prod[6] * qty
+            o_lines.append((pid, prod, qty))
+
+        disc = 0
+        disc_r = None
+        disc_by = None
+        if rnd.random() < 0.05 and o_sub >= 200000:
+            disc = 20000
+            disc_r = rnd.choice(DISCOUNT_REASONS)
+            disc_by = staff_uid
+        o_final = o_sub - disc
+
+        order_id += 1
+        ocode = f'ORD-{o_dt.strftime("%Y%m%d")}-{order_id:06d}'
+        orders.append((
+            order_id, ocode, None, None, staff_uid, cid, 'COMPLETED',
+            False, o_sub, disc, disc_r, disc_by, o_final, o_dt
+        ))
+        # Fix BranchId column (index 2) — above had None by mistake! Let's set bid properly:
+        orders[-1] = (
+            order_id, ocode, bid, None, staff_uid, cid, 'COMPLETED',
+            False, o_sub, disc, disc_r, disc_by, o_final, o_dt
+        )
+        for pid, prod, qty in o_lines:
+            order_item_id += 1
+            order_items.append((order_item_id, order_id, pid, prod[3], qty, prod[6], prod[7], None))
+            sold_qty[(bid, pid)] += qty
+            inv_tx_id += 1
+            inv_txs.append((inv_tx_id, bid, pid, 'SALE', -qty, ocode, 'Bán lẻ POS tại quầy', staff_uid, o_dt))
+
+        payment_id += 1
+        method = 'PAYOS' if rnd.random() < 0.45 else 'CASH'
+        pcode = None
+        if method == 'PAYOS':
+            pcode = payos_code
+            payos_code += 1
+        payments.append((
+            payment_id, bid, None, order_id, 'POS', method, 'PAID',
+            o_final, pcode, o_dt, staff_uid, o_dt
+        ))
+
+    # Cập nhật CompletedBookingCount chính xác cho từng khách + khóa 3 khách mẫu để test màn Vi phạm
+    for c in customers:
+        c[6] = completed_count[c[0]]
+    for locked_cid in (7, 15, 23):
+        if locked_cid <= len(customers):
+            customers[locked_cid - 1][7] = NOW + dt.timedelta(days=20)
+
+    # =========================================================================
+    # 5. KHO (STOCK_IN KHỚP 100% TỔNG BÁN + TỒN CUỐI) & BRANCH INVENTORIES
+    # =========================================================================
+    branch_inventories = []
+    stock_in_txs = []
+    low_stock_pids = {3, 12}  # cố tình để 2 sp tồn thấp (<= 5) để thấy cảnh báo trên UI
+    for bid in (1, 2):
+        bm_uid = bm_by_branch[bid]
+        for pid in prod_map:
+            total_sold = sold_qty[(bid, pid)]
+            ending_stock = rnd.randint(3, 4) if pid in low_stock_pids else rnd.randint(25, 80)
+            total_in = total_sold + ending_stock
+            # Chia làm 4 lô nhập định kỳ để sổ cái kho tự nhiên
+            parts = [total_in // 4] * 3
+            parts.append(total_in - sum(parts))
+            for q_idx, qty_in in enumerate(parts):
+                if qty_in <= 0:
                     continue
-                shift = 1 if (gi + pi) % 2 == 0 else 2
-                date = w + dt.timedelta(days=d)
-                sid += 1
-                start = SHIFTS[shift][0]
-                attended_at = attended_by = None
-                if date < TODAY or (date == TODAY and shift == 1):
-                    if rnd.random() < 0.95:
-                        attended_at = dt.datetime.combine(date, start) - dt.timedelta(minutes=rnd.randint(0, 12))
-                        attended_by = MANAGER[b]
-                schedules.append((sid, b, roster_id[(b, w)], uid, date, shift,
-                                  dt.datetime.combine(w - dt.timedelta(days=4), dt.time(18, 0)),
-                                  attended_at, attended_by))
-                schedule_of[(uid, date)] = (sid, shift, b)
-                by_branch_day_shift[(b, date, shift)].append(uid)
-# đăng ký ca cho tuần OPEN (mỗi người 3 ca)
-for b in BRANCH_IDS:
-    for uid in STAFF_AND_BARBER[b]:
-        picks = rnd.sample([(d, s) for d in range(7) for s in (1, 2)], 3)
-        for d, s in sorted(picks):
-            registrations.append((len(registrations) + 1, roster_id[(b, OPEN_WEEK)], uid,
-                                  OPEN_WEEK + dt.timedelta(days=d), s, D(-1, rnd.randint(8, 21), rnd.randint(0, 59))))
+                inv_tx_id += 1
+                in_dt = dt.datetime.combine(start_date + dt.timedelta(days=q_idx * (hist_days // 4)), dt.time(8, 30))
+                ref = f'IN-CN{bid}-{in_dt.strftime("%Y%m")}-P{pid:02d}'
+                stock_in_txs.append((inv_tx_id, bid, pid, 'STOCK_IN', qty_in, ref, 'Nhập kho định kỳ nhà cung cấp', bm_uid, in_dt))
+            branch_inventories.append((bid, pid, ending_stock, NOW))
 
-# ---------------------------------------------------------------------------------------------
-# 6. LỊCH HẸN
-# ---------------------------------------------------------------------------------------------
-busy = defaultdict(list)    # barber -> [(start, end)]
+    inv_txs = stock_in_txs + inv_txs
 
+    # =========================================================================
+    # 6. LỊCH CA (4 TUẦN GẦN NHẤT), ĐIỂM DANH, NGHỈ PHÉP, ĐỔI CA, BÁO CÁO VI PHẠM, BLOG, THÔNG BÁO
+    # =========================================================================
+    weekly_rosters = []
+    roster_reqs = []
+    shift_regs = []
+    work_schedules = []
+    mgr_attendances = []
+    rid = 0
+    req_id = 0
+    reg_id = 0
+    ws_id = 0
+    ma_id = 0
 
-def overlaps(barber, s, e):
-    return any(s < e2 and s2 < e for s2, e2 in busy[barber])
+    weeks_pub = [MONDAY - dt.timedelta(days=14), MONDAY - dt.timedelta(days=7), MONDAY]
+    week_open = MONDAY + dt.timedelta(days=7)
 
+    for bid in (1, 2):
+        bm_uid = bm_by_branch[bid]
+        team_uids = staff_by_branch[bid] + [u for u, _ in barbers_by_branch[bid]]
+        for wk in weeks_pub:
+            rid += 1
+            deadline = dt.datetime.combine(wk - dt.timedelta(days=2), dt.time(18, 0))
+            pub_at = dt.datetime.combine(wk - dt.timedelta(days=1), dt.time(10, 0))
+            weekly_rosters.append((rid, bid, wk, deadline, 6, 'PUBLISHED', bm_uid, pub_at, deadline - dt.timedelta(days=3)))
+            for d in range(7):
+                wd = wk + dt.timedelta(days=d)
+                for sid in (1, 2):
+                    req_id += 1
+                    roster_reqs.append((req_id, rid, wd, sid, 4, 2))
+                for u in team_uids:
+                    for sid in (1, 2):
+                        reg_id += 1
+                        shift_regs.append((reg_id, rid, u, wd, sid, deadline - dt.timedelta(hours=5)))
+                        ws_id += 1
+                        att_at = None
+                        att_by = None
+                        if wd < TODAY or (wd == TODAY and sid == 1):
+                            if rnd.random() < 0.96:
+                                att_at = dt.datetime.combine(wd, dt.time(9 if sid == 1 else 14, 5))
+                                att_by = bm_uid
+                        work_schedules.append((ws_id, bid, rid, u, wd, sid, pub_at, att_at, att_by))
+                if wd <= TODAY:
+                    ma_id += 1
+                    mgr_attendances.append((ma_id, bm_uid, bid, wd, dt.datetime.combine(wd, dt.time(8, 55)), bm_uid))
 
-def pick_services(barber, guest):
-    skills = SKILLS[BARBER_TIER[barber]] if barber else SKILLS['JUNIOR']
-    chem = [x for x in skills if SERVICES[x][6]]
-    plain = [x for x in skills if not SERVICES[x][6]]
-    if not guest and chem and rnd.random() < 0.09:
-        return [rnd.choice(chem)]
-    for _ in range(30):
-        k = rnd.choices([1, 2, 3], [58, 34, 8])[0]
-        pick = rnd.sample(plain, min(k, len(plain)))
-        total = sum(SERVICES[x][4] for x in pick)
-        if (not guest or total <= 60) and total <= 120:
-            return pick
-    return [3]
+        # Tuần tới: OPEN cho nhân viên đăng ký
+        rid += 1
+        deadline = dt.datetime.combine(week_open - dt.timedelta(days=2), dt.time(18, 0))
+        weekly_rosters.append((rid, bid, week_open, deadline, 6, 'OPEN', None, None, NOW - dt.timedelta(days=1)))
+        for d in range(7):
+            wd = week_open + dt.timedelta(days=d)
+            for sid in (1, 2):
+                req_id += 1
+                roster_reqs.append((req_id, rid, wd, sid, 4, 2))
 
+    # LeaveRequests mẫu (chờ duyệt & đã duyệt)
+    leave_requests = [
+        (1, 1, 11, TODAY + dt.timedelta(days=10), TODAY + dt.timedelta(days=11), 'Việc gia đình', 'PENDING', None, None, None, NOW - dt.timedelta(hours=4)),
+        (2, 2, 16, TODAY + dt.timedelta(days=12), TODAY + dt.timedelta(days=12), 'Khám sức khỏe định kỳ', 'PENDING', None, None, None, NOW - dt.timedelta(hours=2)),
+    ]
 
-DAY_WEIGHT = {-8: 2, -7: 2, -6: 3, -5: 3, -4: 3, -3: 3, -2: 3, -1: 4, 0: 4, 1: 4, 2: 3, 3: 3, 4: 2}
-last_sched_day = max(d for d in (s_[4] for s_ in schedules))
-DAY_WEIGHT = {k: v for k, v in DAY_WEIGHT.items() if TODAY + dt.timedelta(days=k) <= last_sched_day and TODAY + dt.timedelta(days=k) >= WEEKS[0]}
-bookings = []        # dict
-booking_services = []
+    # CustomerReports mẫu (2 PENDING chờ Admin duyệt + 1 APPROVED)
+    customer_reports = [
+        (1, 30, None, 1, 4, 'ABUSIVE', 'Khách có lời lẽ thiếu tôn trọng lễ tân tại quầy.', 'PENDING', None, None, None, None, NOW - dt.timedelta(hours=3)),
+        (2, 42, None, 2, 6, 'SPAM_BOOKING', 'Đặt lịch liên tục nhiều khung giờ nhưng không nghe máy xác nhận.', 'PENDING', None, None, None, None, NOW - dt.timedelta(hours=1)),
+    ]
 
+    # BranchClosures (ngày lễ tương lai xa > 14 ngày để không đụng lịch mở)
+    branch_closures = [
+        (1, None, TODAY + dt.timedelta(days=30), TODAY + dt.timedelta(days=31), 'Bảo trì hệ thống toàn chuỗi', 1, NOW - dt.timedelta(days=5)),
+    ]
 
-def new_booking(day, branch, barber, source, customer, start, svcs, **extra):
-    dur = sum(SERVICES[x][4] for x in svcs)
-    b = dict(day=day, branch=branch, barber=barber, source=source, customer=customer, start=start,
-             end=start + dt.timedelta(minutes=dur), dur=dur, svcs=svcs, subtotal=sum(SERVICES[x][5] for x in svcs))
-    b.update(extra)
-    bookings.append(b)
-    if barber:
-        busy[barber].append((b['start'], b['end']))
-    return b
+    # BlogPosts (PUBLISHED & PENDING)
+    blog_posts = [
+        (1, 'xu-huong-toc-nam-2026', 'Top 5 kiểu tóc nam lịch lãm dẫn đầu 2026',
+         'Gợi ý kiểu tóc theo từng dáng khuôn mặt từ đội ngũ Master Barber.',
+         'Nội dung hướng dẫn chọn kiểu tóc Classic, Textured Crop và Side Part phù hợp khí hậu Việt Nam.',
+         None, 'PUBLISHED', 8, 1, None, NOW - dt.timedelta(days=10), NOW - dt.timedelta(days=12), NOW - dt.timedelta(days=10)),
+        (2, 'bi-quyet-cham-soc-toc-uon', 'Bí quyết giữ nếp tóc uốn bền đẹp suốt 3 tháng',
+         'Những lưu ý quan trọng sau khi uốn hóa chất tại Phantom Barber.',
+         'Không gội đầu trong 48 giờ đầu, dùng lược răng thưa và tinh dầu Argan mỗi tối.',
+         None, 'PUBLISHED', 13, 1, None, NOW - dt.timedelta(days=5), NOW - dt.timedelta(days=7), NOW - dt.timedelta(days=5)),
+        (3, 'phantom-lounge-menu-moi', 'Khám phá thực đơn Phantom Lounge mùa lễ hội',
+         'Trải nghiệm cắt tóc thư giãn cùng Cocktail cổ điển và Cold Brew.',
+         'Bài viết nháp đang chờ Admin duyệt đăng lên trang chủ.',
+         None, 'PENDING', 4, None, None, None, NOW - dt.timedelta(hours=6), NOW - dt.timedelta(hours=6)),
+    ]
 
+    # Notifications mẫu
+    notifications = [
+        (1, 1, 'CUSTOMER_REPORT', 'Báo cáo khách vi phạm mới', 'Lễ tân CN Quận 1 vừa gửi báo cáo khách vi phạm chờ duyệt.', 1, False, NOW - dt.timedelta(hours=3)),
+        (2, 1, 'CUSTOMER_REPORT', 'Báo cáo khách vi phạm mới', 'Lễ tân CN Thảo Điền vừa gửi báo cáo khách vi phạm chờ duyệt.', 2, False, NOW - dt.timedelta(hours=1)),
+        (3, 2, 'LEAVE_REQUEST', 'Đơn xin nghỉ phép mới', 'Barber Phạm Tuấn Đạt vừa gửi đơn xin nghỉ phép.', 1, False, NOW - dt.timedelta(hours=4)),
+    ]
 
-days = list(DAY_WEIGHT)
-weights = [DAY_WEIGHT[d] for d in days]
-attempts = 0
-while len(bookings) < args.bookings and attempts < 6000:
-    attempts += 1
-    off = rnd.choices(days, weights)[0]
-    date = TODAY + dt.timedelta(days=off)
-    branch = rnd.choice(BRANCH_IDS)
-    barbers = [u for u in BARBERS[branch] if (u, date) in schedule_of]
-    if not barbers:
-        continue
-    barber = rnd.choice(barbers)
-    shift = schedule_of[(barber, date)][1]
-    s_t, e_t = SHIFTS[shift]
-    r = rnd.random()
-    source = 'ONLINE_CUSTOMER' if r < 0.40 else 'ONLINE_GUEST' if r < 0.64 else 'WALK_IN' if r < 0.82 else 'PHONE'
-    future_by_default = dt.datetime.combine(date, e_t) > NOW
-    if source == 'WALK_IN' and dt.datetime.combine(date, s_t) > NOW:
-        source = 'ONLINE_CUSTOMER'
-    if source == 'ONLINE_GUEST' and BARBER_TIER[barber] == 'MASTER':
-        source = 'ONLINE_CUSTOMER'
-    guest = source in ('ONLINE_GUEST',)
-    svcs = pick_services(barber, guest or source == 'WALK_IN')
-    dur = sum(SERVICES[x][4] for x in svcs)
-    base = dt.datetime.combine(date, s_t)
-    slots = int(((dt.datetime.combine(date, e_t) - base).total_seconds() / 60 - dur) // 20)
-    if slots < 0:
-        continue
-    start = base + dt.timedelta(minutes=20 * rnd.randint(0, slots))
-    if source == 'WALK_IN' and start > NOW:
-        continue
-    if overlaps(barber, start, start + dt.timedelta(minutes=dur)):
-        continue
-    if source == 'ONLINE_CUSTOMER':
-        cust = rnd.randint(1, 20)
-    elif source == 'PHONE':
-        cust = rnd.randint(1, 35)
-    else:
-        cust = rnd.randint(21, 35)
-    if cust == BLOCKED_CUSTOMER:
-        cust = 8
-    new_booking(date, branch, barber, source, cust, start, svcs)
+    # Cập nhật HandoverNote hôm nay trên Branches (Staff viết, chưa ACK)
+    branches[0] = branches[0][:8] + ('Ca sáng đã kiểm kho Lounge đầy đủ, lưu ý 2 lịch 16h khách đặt trước Cocktail.', TODAY, 4, None) + branches[0][12:]
+    branches[1] = branches[1][:8] + ('Quầy Thảo Điền hoạt động bình thường, gôm xịt sắp hết cần nhập thêm.', TODAY, 6, None) + branches[1][12:]
 
-# --- vài lịch "chờ duyệt" để thấy cảnh báo trùng giờ trên màn Điều phối (REC-01 pendingConflicts)
-future_confirmed = [b for b in bookings if b['start'] > NOW + dt.timedelta(hours=3) and b['barber']
-                    and BARBER_TIER[b['barber']] != 'MASTER' and b['source'] in ('ONLINE_CUSTOMER', 'PHONE')]
-rnd.shuffle(future_confirmed)
-conflict_bookings = 0
-for tgt in future_confirmed[:2]:
-    tgt['forced_status'] = 'CONFIRMED'   # lịch đích luôn đã xác nhận để cảnh báo trùng giờ ổn định
-    start = tgt['start'] + dt.timedelta(minutes=20)
-    svc = [rnd.choice([1, 3])]
-    nb = new_booking(tgt['day'], tgt['branch'], tgt['barber'], 'ONLINE_GUEST', rnd.randint(21, 35), start, svc,
-                     forced_status='PENDING_CONFIRMATION', note='Cố ý trùng giờ với lịch đã xác nhận để minh họa cảnh báo trùng.')
-    busy[tgt['barber']].pop()   # lịch chờ duyệt không giữ chỗ
-    conflict_bookings += 1
-# --- lịch đang diễn ra hôm nay (IN_PROGRESS / CHECKED_IN) để màn Điều phối có dữ liệu "sống"
-def grid(t, up):
-    base = dt.datetime.combine(TODAY, dt.time(0, 0))
-    mins = int((t - base).total_seconds() // 60)
-    mins = -(-mins // 20) * 20 if up else (mins // 20) * 20
-    return base + dt.timedelta(minutes=mins)
+    # =========================================================================
+    # 7. XUẤT FILE SQL (THEO LÔ 500 DÒNG, GO MỖI 2.000 DÒNG)
+    # =========================================================================
+    os.makedirs(os.path.dirname(os.path.abspath(args.out)), exist_ok=True)
+    with open(args.out, 'w', encoding='utf-8', newline='\n') as f:
+        f.write('SET ANSI_NULLS ON;\nSET QUOTED_IDENTIFIER ON;\nSET NOCOUNT ON;\nSET XACT_ABORT ON;\nGO\n\n')
+        f.write(f'-- Phantom Barber (PBS) — Dữ liệu mẫu quy mô lớn (sinh tự động bởi tools/gen_sample_data.py)\n')
+        f.write(f'-- TODAY={TODAY.isoformat()} NOW={NOW.isoformat()} | 2 chi nhánh | 1 Admin | 2 BM | 4 Staff | 10 Barber | {len(customers)} khách | {len(payments)} Payments\n\n')
 
+        # Branches tạm không ghi HandoverByUserId (do FK vòng sang Users), UPDATE sau khi insert Users
+        branches_no_ho = [b[:8] + (None, None, None, None) + b[12:] for b in branches]
+        write_table(f, 'Branches',
+                    ['BranchId', 'Code', 'Name', 'Address', 'Phone', 'OpenTime', 'CloseTime',
+                     'WalkInPausedDate', 'HandoverNote', 'HandoverDate', 'HandoverByUserId', 'HandoverAckByUserId',
+                     'IsActive', 'CreatedAt', 'UpdatedAt'],
+                    branches_no_ho, identity=True)
 
-def place_live(branch, start, svcs, source, cust, status):
-    for barber in rnd.sample(BARBERS[branch], len(BARBERS[branch])):
-        if (barber, TODAY) not in schedule_of:
-            continue
-        s_t, e_t = SHIFTS[schedule_of[(barber, TODAY)][1]]
-        end = start + dt.timedelta(minutes=sum(SERVICES[x][4] for x in svcs))
-        if start < dt.datetime.combine(TODAY, s_t) or end > dt.datetime.combine(TODAY, e_t) or overlaps(barber, start, end):
-            continue
-        new_booking(TODAY, branch, barber, source, cust, start, svcs, forced_status=status)
-        return True
-    return False
+        write_table(f, 'Users',
+                    ['UserId', 'Role', 'BranchId', 'FullName', 'MobilePhone', 'Email', 'PasswordHash',
+                     'AvatarUrl', 'FailedLoginCount', 'LockoutEndAt', 'IsActive', 'CreatedAt', 'UpdatedAt'],
+                    users, identity=True)
 
+        for b in branches:
+            f.write(f"UPDATE dbo.Branches SET HandoverNote={q(b[8])}, HandoverDate={q(b[9])}, HandoverByUserId={q(b[10])} WHERE BranchId={b[0]};\n")
+        f.write('GO\n\n')
 
-for br in BRANCH_IDS:
-    live_cust = rnd.choice([c for c in range(1, 21) if c != BLOCKED_CUSTOMER])
-    place_live(br, grid(NOW - dt.timedelta(minutes=10), False), [1], 'ONLINE_CUSTOMER', live_cust, 'IN_PROGRESS')
-    place_live(br, grid(NOW + dt.timedelta(minutes=5), True), [rnd.choice([3, 4])], 'PHONE', rnd.choice([c for c in range(1, 36) if c != BLOCKED_CUSTOMER]), 'CHECKED_IN')
+        write_table(f, 'BranchClosures',
+                    ['ClosureId', 'BranchId', 'ClosureDate', 'ClosureEndDate', 'Reason', 'CreatedByUserId', 'CreatedAt'],
+                    branch_closures, identity=True)
 
-# --- lịch chờ duyệt "Để tiệm sắp xếp" (chưa gán thợ)
-for off in (1, 2, 3):
-    date = TODAY + dt.timedelta(days=off)
-    br = BRANCH_IDS[off % 3]
-    new_booking(date, br, None, 'ONLINE_GUEST', rnd.randint(21, 35), dt.datetime.combine(date, dt.time(10 + off, 0)),
-                [rnd.choice([3, 4])], forced_status='PENDING_CONFIRMATION')
+        write_table(f, 'Customers',
+                    ['CustomerId', 'UserId', 'GuestFullName', 'GuestMobilePhone', 'AllergyTags', 'AllergyNote',
+                     'CompletedBookingCount', 'BlockedUntilAt', 'CreatedAt', 'UpdatedAt'],
+                    customers, identity=True)
 
-# --- trạng thái, mốc thời gian, tiền
-bookings.sort(key=lambda b: (b['start'], b['branch']))
-violations, cancel_by = [], {}
-for i, b in enumerate(bookings, 1):
-    b['id'] = i
-    reg_customer = b['customer'] <= 20
-    cust_user = CUSTOMER_USER.get(b['customer'])
-    staff = rnd.choice(STAFF[b['branch']])
-    b['staff'] = staff
-    src, st, en = b['source'], b['start'], b['end']
-    # created
-    if src == 'WALK_IN':
-        created = st - dt.timedelta(minutes=rnd.randint(0, 8))
-    elif src == 'PHONE':
-        created = min(st - dt.timedelta(hours=rnd.randint(1, 40)), NOW)
-    else:
-        created = min(st - dt.timedelta(hours=rnd.randint(2, 70), minutes=rnd.randint(0, 59)), NOW - dt.timedelta(minutes=5))
-    b['created'] = created
-    status = b.get('forced_status')
-    if not status:
-        past = en <= NOW
-        if past:
-            r = rnd.random()
-            if src == 'WALK_IN':
-                status = 'COMPLETED' if r < 0.95 else 'CANCELLED'
-            else:
-                status = 'COMPLETED' if r < 0.80 else 'CANCELLED' if r < 0.93 else 'NO_SHOW'
-        elif st <= NOW < en:
-            status = 'IN_PROGRESS'
-        elif st - NOW <= dt.timedelta(minutes=35) and b['day'] == TODAY and b['barber']:
-            status = 'CHECKED_IN'
-        else:
-            r = rnd.random()
-            if src == 'ONLINE_GUEST':
-                status = 'PENDING_CONFIRMATION' if r < 0.60 else 'CONFIRMED' if r < 0.88 else 'CANCELLED'
-            else:
-                status = 'CONFIRMED' if r < 0.92 else 'CANCELLED'
-    if status in ('IN_PROGRESS', 'COMPLETED', 'CHECKED_IN') and not b['barber']:
-        status = 'PENDING_CONFIRMATION'
-    b['status'] = status
-    cr = b['created']
-    b['confirmed'] = b['checkedin'] = b['completed'] = b['cancelled'] = None
-    b['cancel_reason'] = None
-    if status in ('CONFIRMED', 'CHECKED_IN', 'IN_PROGRESS', 'COMPLETED'):
-        b['confirmed'] = cr if src in ('WALK_IN',) else cr + dt.timedelta(minutes=rnd.randint(1, 45) if src == 'ONLINE_GUEST' else 1)
-    if status in ('CHECKED_IN', 'IN_PROGRESS', 'COMPLETED'):
-        b['checkedin'] = st if src == 'WALK_IN' else st - dt.timedelta(minutes=rnd.randint(0, 9))
-    if status == 'COMPLETED':
-        b['completed'] = min(en + dt.timedelta(minutes=rnd.randint(-4, 9)), NOW)
-    if status == 'CANCELLED':
-        late = rnd.random() < 0.30 and reg_customer
-        lead = dt.timedelta(minutes=rnd.randint(25, 100)) if late else dt.timedelta(minutes=rnd.randint(200, 1800))
-        b['cancelled'] = max(cr + dt.timedelta(minutes=10), st - lead)
-        if b['cancelled'] > NOW:
-            b['cancelled'] = NOW - dt.timedelta(minutes=rnd.randint(5, 90))
-        if late:
-            b['cancel_reason'] = 3
-            violations.append((b['customer'], b['id'], 'LATE_CANCEL', b['cancelled']))
-        else:
-            b['cancel_reason'] = rnd.choice([1, 2, 8, 5, 6])
-    if status == 'NO_SHOW':
-        b['cancelled'] = st + dt.timedelta(minutes=16)
-        b['cancel_reason'] = 7
-        violations.append((b['customer'], b['id'], 'NO_SHOW', b['cancelled']))
-    # tiền
-    disc, reason, disc_by = 0, None, None
-    if status == 'COMPLETED' and rnd.random() < 0.12:
-        disc = rnd.choice([20000, 30000, 50000])
-        reason, disc_by = 'Ưu đãi khách quen / bù lỗi chờ lâu', staff
-    b['discount'], b['disc_reason'], b['disc_by'] = disc, reason, disc_by
-    b['final'] = b['subtotal'] - disc
-    b['commission_pct'] = 10 if status == 'COMPLETED' else 0
-    b['commission'] = b['final'] * 10 // 100 if status == 'COMPLETED' else 0
-    b['guest_token'] = hashlib.sha256(('guest-%d-%d' % (b['id'], args.seed)).encode()).hexdigest() if src == 'ONLINE_GUEST' else None
-    b['code'] = 'BK-%s-%s' % (cr.strftime('%Y%m%d'), hexid('BK', b['id']))
-    b['chem'] = any(SERVICES[x][6] for x in b['svcs'])
-    b['created_by'] = staff if src in ('WALK_IN', 'PHONE') else (cust_user if src == 'ONLINE_CUSTOMER' else None)
-    b['resched'] = (src == 'ONLINE_CUSTOMER' and status in ('CONFIRMED', 'COMPLETED') and rnd.random() < 0.08)
-    b['customer_note'] = rnd.choice([None, None, None, 'Cắt như lần trước giúp mình', 'Mình đến sớm 10 phút', 'Lấy mái thưa hơn một chút'])
-    b['barber_note'] = rnd.choice(['Fade thấp hai bên, chừa mái dài 5cm', 'Khách thích tóc ngắn gọn, ít vuốt sáp',
-                                   'Da đầu nhạy cảm, hạn chế nước nóng', 'Khách hay đến đúng giờ, thích trò chuyện ít'
-                                   ]) if status == 'COMPLETED' and rnd.random() < 0.55 else None
+        write_table(f, 'Barbers',
+                    ['BarberId', 'TierLevel', 'Bio', 'IsWorking', 'CreatedAt', 'UpdatedAt'],
+                    barbers, identity=False)
 
-# vi phạm thủ công: khách bị khóa đặt lịch online
-violations.append((BLOCKED_CUSTOMER, None, 'ABUSE_CANCEL', D(-20, 11)))
-violations.append((BLOCKED_CUSTOMER, None, 'NO_SHOW', D(-9, 15)))
-completed_count = defaultdict(int)
-for b in bookings:
-    if b['status'] == 'COMPLETED':
-        completed_count[b['customer']] += 1
-for c in customers:
-    c[6] = completed_count[c[0]] + (rnd.randint(0, 9) if c[0] <= 20 else 0)
-    if c[0] == BLOCKED_CUSTOMER:
-        c[7] = D(25, 11)
+        write_table(f, 'Services',
+                    ['ServiceId', 'CategoryId', 'Name', 'Description', 'ImageUrl', 'DurationMinutes',
+                     'Price', 'HasChemical', 'IsActive', 'CreatedAt', 'UpdatedAt'],
+                    services, identity=True)
 
-booking_rows, bs_rows = [], []
-for b in bookings:
-    booking_rows.append((
-        b['id'], b['code'], None, b['branch'], b['customer'], b['barber'], b['source'], b['status'], b['start'], b['end'],
-        b['dur'], b['subtotal'], b['discount'], b['disc_reason'], b['disc_by'], b['final'], b['commission_pct'], b['commission'],
-        b['guest_token'], 1 if b['resched'] else 0, CUSTOMER_USER.get(b['customer']) if b['resched'] else None,
-        b['created'] + dt.timedelta(hours=1) if b['resched'] else None, 'Khách đổi giờ vì có việc đột xuất' if b['resched'] else None,
-        b['cancel_reason'], b['customer_note'], b['barber_note'], b['chem'], b['confirmed'], b['checkedin'], b['completed'],
-        b['cancelled'], b['created_by'], b['created'], b['completed'] or b['cancelled'] or b['checkedin'] or b['confirmed'] or b['created']))
-    for s in b['svcs']:
-        sv = SERVICES[s]
-        bs_rows.append((len(bs_rows) + 1, b['id'], s, sv[1], sv[4], sv[5]))
-BOOKING_COLS = ['BookingId', 'BookingCode', 'GroupCode', 'BranchId', 'CustomerId', 'BarberId', 'BookingSource', 'Status', 'StartAt',
-                'EndAt', 'TotalDurationMinutes', 'Subtotal', 'DiscountAmount', 'DiscountReason', 'DiscountByUserId', 'FinalAmount',
-                'CommissionPercentSnapshot', 'CommissionAmount', 'GuestAccessToken', 'RescheduleCount', 'RescheduledByUserId',
-                'RescheduledAt', 'RescheduleReason', 'CancelReasonId', 'CustomerNote', 'BarberNote', 'ChemicalAlertAck',
-                'ConfirmedAt', 'CheckedInAt', 'CompletedAt', 'CancelledAt', 'CreatedByUserId', 'CreatedAt', 'UpdatedAt']
+        write_table(f, 'BarberServices', ['BarberId', 'ServiceId'], barber_services, identity=False)
 
-# ---------------------------------------------------------------------------------------------
-# 7. ĐƠN POS, THANH TOÁN, KHO
-# ---------------------------------------------------------------------------------------------
-orders, order_items, payments, inv_tx = [], [], [], []
-stock_delta = defaultdict(int)       # (branch, product) -> delta
-used_payos = set()
+        write_table(f, 'Products',
+                    ['ProductId', 'CategoryId', 'Sku', 'Name', 'Description', 'ImageUrl', 'UnitPrice',
+                     'CostPrice', 'RequiresAge18', 'IsPreorderable', 'IsActive', 'CreatedAt', 'UpdatedAt'],
+                    products, identity=True)
+
+        write_table(f, 'Bookings',
+                    ['BookingId', 'BookingCode', 'GroupCode', 'BranchId', 'CustomerId', 'BarberId', 'BookingSource',
+                     'Status', 'StartAt', 'EndAt', 'TotalDurationMinutes', 'Subtotal', 'DiscountAmount', 'DiscountReason',
+                     'DiscountByUserId', 'FinalAmount', 'CommissionPercentSnapshot', 'CommissionAmount', 'GuestAccessToken',
+                     'RescheduleCount', 'RescheduledByUserId', 'RescheduledAt', 'RescheduleReason', 'CancelReasonId',
+                     'CustomerNote', 'BarberNote', 'ChemicalAlertAck', 'ConfirmedAt', 'CheckedInAt', 'CompletedAt',
+                     'CancelledAt', 'CreatedByUserId', 'CreatedAt', 'UpdatedAt'],
+                    bookings, identity=True)
+
+        write_table(f, 'BookingServices',
+                    ['BookingServiceId', 'BookingId', 'ServiceId', 'ServiceNameSnapshot', 'DurationMinutesSnapshot', 'UnitPrice'],
+                    booking_services, identity=True)
+
+        write_table(f, 'Violations',
+                    ['ViolationId', 'CustomerId', 'BookingId', 'ViolationType', 'IsExcused',
+                     'ExcusedByUserId', 'ExcusedReason', 'ExcusedAt', 'CreatedAt'],
+                    violations, identity=True)
+
+        write_table(f, 'CustomerReports',
+                    ['ReportId', 'CustomerId', 'BookingId', 'BranchId', 'ReportedByUserId', 'ReasonCode', 'Note',
+                     'Status', 'ReviewedByUserId', 'ReviewNote', 'ReviewedAt', 'ViolationId', 'CreatedAt'],
+                    customer_reports, identity=True)
+
+        write_table(f, 'BranchInventories',
+                    ['BranchId', 'ProductId', 'StockQuantity', 'UpdatedAt'],
+                    branch_inventories, identity=False)
+
+        write_table(f, 'InventoryTransactions',
+                    ['TransactionId', 'BranchId', 'ProductId', 'Type', 'QuantityDelta', 'ReferenceCode',
+                     'Note', 'PerformedByUserId', 'CreatedAt'],
+                    inv_txs, identity=True)
+
+        write_table(f, 'Orders',
+                    ['OrderId', 'OrderCode', 'BranchId', 'BookingId', 'StaffUserId', 'CustomerId', 'Status',
+                     'Age18Confirmed', 'Subtotal', 'DiscountAmount', 'DiscountReason', 'DiscountByUserId',
+                     'FinalAmount', 'CreatedAt'],
+                    orders, identity=True)
+
+        write_table(f, 'OrderItems',
+                    ['OrderItemId', 'OrderId', 'ProductId', 'ProductNameSnapshot', 'Quantity', 'UnitPrice', 'UnitCost', 'PrepNote'],
+                    order_items, identity=True)
+
+        write_table(f, 'Payments',
+                    ['PaymentId', 'BranchId', 'BookingId', 'OrderId', 'Purpose', 'Method', 'Status',
+                     'Amount', 'PayosOrderCode', 'PaidAt', 'CreatedByUserId', 'CreatedAt'],
+                    payments, identity=True)
+
+        write_table(f, 'WeeklyRosters',
+                    ['RosterId', 'BranchId', 'WeekStartDate', 'RegistrationDeadline', 'MinShiftsPerStaff',
+                     'Status', 'PublishedByUserId', 'PublishedAt', 'CreatedAt'],
+                    weekly_rosters, identity=True)
+
+        write_table(f, 'RosterRequirements',
+                    ['RequirementId', 'RosterId', 'WorkDate', 'ShiftId', 'RequiredBarbers', 'RequiredStaff'],
+                    roster_reqs, identity=True)
+
+        write_table(f, 'ShiftRegistrations',
+                    ['RegistrationId', 'RosterId', 'UserId', 'WorkDate', 'ShiftId', 'CreatedAt'],
+                    shift_regs, identity=True)
+
+        write_table(f, 'WorkSchedules',
+                    ['ScheduleId', 'BranchId', 'RosterId', 'UserId', 'WorkDate', 'ShiftId', 'CreatedAt', 'AttendedAt', 'AttendedByUserId'],
+                    work_schedules, identity=True)
+
+        write_table(f, 'ManagerAttendances',
+                    ['AttendanceId', 'UserId', 'BranchId', 'WorkDate', 'AttendedAt', 'AttendedByUserId'],
+                    mgr_attendances, identity=True)
+
+        write_table(f, 'LeaveRequests',
+                    ['LeaveRequestId', 'BranchId', 'UserId', 'StartDate', 'EndDate', 'Reason', 'Status',
+                     'ReviewedByUserId', 'ReviewNote', 'ReviewedAt', 'CreatedAt'],
+                    leave_requests, identity=True)
+
+        write_table(f, 'BlogPosts',
+                    ['PostId', 'Slug', 'Title', 'Summary', 'Content', 'ThumbnailUrl', 'Status',
+                     'AuthorUserId', 'ReviewedByUserId', 'RejectReason', 'PublishedAt', 'CreatedAt', 'UpdatedAt'],
+                    blog_posts, identity=True)
+
+        write_table(f, 'Notifications',
+                    ['NotificationId', 'UserId', 'Type', 'Title', 'Body', 'ReferenceId', 'IsRead', 'CreatedAt'],
+                    notifications, identity=True)
+
+    size_mb = os.path.getsize(args.out) / (1024 * 1024)
+    print(f'Generated {args.out} ({size_mb:.2f} MB)')
+    print(f'Branches={len(branches)}, Users={len(users)} (1 Admin, 2 BM, 4 Staff, 10 Barber, {acct_customers} Customer), Customers={len(customers)}')
+    print(f'Bookings={len(bookings)}, BookingServices={len(booking_services)}, Orders={len(orders)}, OrderItems={len(order_items)}')
+    print(f'Payments={len(payments)} (BOOKING={sum(1 for p in payments if p[4]=="BOOKING")}, POS={sum(1 for p in payments if p[4]=="POS")})')
+    print(f'InventoryTransactions={len(inv_txs)}, WorkSchedules={len(work_schedules)}, Violations={len(violations)}')
 
 
-def payos_code(created, n):
-    while True:
-        c = int('%s%04d%03d' % (created.strftime('%y%m%d'), n, rnd.randint(100, 999)))
-        if c not in used_payos:
-            used_payos.add(c)
-            return c
-
-
-def add_payment(branch, booking_id, order_id, amount, method, status, paid_at, by, created, n):
-    pid = len(payments) + 1
-    payments.append((pid, branch, booking_id, order_id, 'BOOKING' if booking_id else 'POS', method, status, amount,
-                     payos_code(created, n) if method == 'PAYOS' else None, paid_at, by, created))
-
-
-def add_order(branch, booking, status, items, created, staff, customer, discount=0):
-    oid = len(orders) + 1
-    sub = sum(q_ * PRODUCTS[p][4] for p, q_ in items)
-    disc_reason = 'Giảm giá mua kèm dịch vụ' if discount else None
-    age18 = any(PRODUCTS[p][6] for p, _ in items)
-    orders.append((oid, 'ORD-%s-%s' % (created.strftime('%Y%m%d'), hexid('ORD', oid)), branch, booking, staff, customer, status,
-                   age18, sub, discount, disc_reason, staff if discount else None, sub - discount, created))
-    for p, q_ in items:
-        pr = PRODUCTS[p]
-        note = rnd.choice([None, 'Ít đá', 'Không đường', 'Mang ra ghế cắt']) if pr[0] == 6 else None
-        order_items.append((len(order_items) + 1, oid, p, pr[2], q_, pr[4], pr[5], note))
-    return oid, sub - discount
-
-
-def sale_tx(branch, items, order_code, created, staff, note):
-    for p, q_ in items:
-        stock_delta[(branch, p)] -= q_
-        inv_tx.append([branch, p, 'SALE', -q_, order_code, note, staff, created])
-
-
-# 7a. thanh toán tiền dịch vụ cho lịch đã hoàn tất
-n = 0
-for b in bookings:
-    if b['status'] == 'COMPLETED':
-        n += 1
-        method = 'CASH' if rnd.random() < 0.55 else 'PAYOS'
-        add_payment(b['branch'], b['id'], None, b['final'], method, 'PAID', b['completed'], b['staff'],
-                    b['completed'] - dt.timedelta(minutes=rnd.randint(1, 6)), n)
-    elif b['status'] in ('CHECKED_IN', 'IN_PROGRESS') and rnd.random() < 0.4:
-        n += 1
-        add_payment(b['branch'], b['id'], None, b['final'], 'PAYOS', 'PENDING', None, b['staff'], NOW - dt.timedelta(minutes=3), n)
-    elif b['status'] == 'CANCELLED' and b['source'] == 'ONLINE_CUSTOMER' and rnd.random() < 0.25:
-        n += 1
-        add_payment(b['branch'], b['id'], None, b['final'], 'PAYOS', rnd.choice(['EXPIRED', 'FAILED']), None, None, b['created'], n)
-
-# 7b. bán lẻ kèm lịch và bán lẻ độc lập
-completed_bk = [b for b in bookings if b['status'] == 'COMPLETED']
-for b in rnd.sample(completed_bk, min(8, len(completed_bk))):
-    items = [(p, rnd.randint(1, 2)) for p in rnd.sample(RETAIL, rnd.randint(1, 2))]
-    created = b['completed'] + dt.timedelta(minutes=2)
-    disc = 20000 if rnd.random() < 0.15 else 0
-    oid, final = add_order(b['branch'], b['id'], 'COMPLETED', items, created, b['staff'], b['customer'], disc)
-    sale_tx(b['branch'], items, orders[-1][1], created, b['staff'], 'Bán lẻ POS kèm lịch %s' % b['code'])
-    n += 1
-    add_payment(b['branch'], None, oid, final, rnd.choice(['CASH', 'PAYOS']), 'PAID', created + dt.timedelta(minutes=1), b['staff'], created, n)
-for i in range(6):
-    br = rnd.choice(BRANCH_IDS)
-    staff = rnd.choice(STAFF[br])
-    created = D(-rnd.randint(0, 9), rnd.randint(10, 19), rnd.choice([0, 10, 25, 40, 55]))
-    if created > NOW:
-        created -= dt.timedelta(days=1)
-    items = [(p, rnd.randint(1, 2)) for p in rnd.sample(RETAIL, rnd.randint(1, 3))]
-    cust = rnd.choice([None, rnd.randint(1, 20)])
-    oid, final = add_order(br, None, 'COMPLETED', items, created, staff, cust)
-    sale_tx(br, items, orders[-1][1], created, staff, 'Bán lẻ POS tại quầy')
-    n += 1
-    add_payment(br, None, oid, final, rnd.choice(['CASH', 'PAYOS']), 'PAID', created + dt.timedelta(minutes=1), staff, created, n)
-
-# 7c. đồ uống Phantom Lounge
-for b in [x for x in bookings if x['status'] == 'IN_PROGRESS'][:3]:
-    items = [(p, 1) for p in rnd.sample([15, 16, 17, 18, 19, 23], 2)]
-    created = b['checkedin'] + dt.timedelta(minutes=3)
-    add_order(b['branch'], b['id'], 'LOUNGE_SERVED', items, created, b['staff'], b['customer'])
-    sale_tx(b['branch'], items, orders[-1][1], created, b['staff'], 'Phục vụ đồ uống tại ghế')
-for b in rnd.sample(completed_bk, min(5, len(completed_bk))):
-    items = [(rnd.choice([15, 17, 19, 21, 22, 20]), 1)]
-    created = b['checkedin'] + dt.timedelta(minutes=5)
-    oid, final = add_order(b['branch'], b['id'], 'COMPLETED', items, created, b['staff'], b['customer'])
-    sale_tx(b['branch'], items, orders[-1][1], created, b['staff'], 'Đồ uống đặt trước')
-    n += 1
-    add_payment(b['branch'], None, oid, final, 'CASH', 'PAID', created + dt.timedelta(minutes=30), b['staff'], created, n)
-future_ok = [b for b in bookings if b['status'] == 'CONFIRMED' and b['start'] > NOW]
-for b in future_ok[:4]:
-    items = [(rnd.choice([15, 17, 19, 21]), 1)]
-    add_order(b['branch'], b['id'], 'PREORDER_PENDING', items, b['created'] + dt.timedelta(minutes=5), None, b['customer'])
-cx = [b for b in bookings if b['status'] == 'CANCELLED']
-if cx:
-    add_order(cx[0]['branch'], cx[0]['id'], 'CANCELLED', [(15, 1)], cx[0]['created'] + dt.timedelta(minutes=5), None, cx[0]['customer'])
-
-# 7d. tồn kho & giao dịch kho
-for b in BRANCH_IDS:
-    for p in rnd.sample(list(PRODUCTS), 6):
-        qty = rnd.randint(20, 40)
-        day = -rnd.randint(8, 14)
-        stock_delta[(b, p)] += qty
-        inv_tx.append([b, p, 'STOCK_IN', qty, 'STOCK_IN-%s-%s' % ((TODAY + dt.timedelta(days=day)).strftime('%Y%m%d'), hexid('SI%d' % b, p, 4)),
-                       'Nhập hàng định kỳ từ nhà cung cấp Phantom Supply', MANAGER[b], D(day, 10, 15)])
-for b, p, qty, note, uid_ in [(1, 9, -2, 'Dùng nội bộ cho khách trải nghiệm', STAFF[1][0]), (2, 14, -1, 'Khăn dùng thử tại ghế', STAFF[2][0]),
-                              (3, 11, -1, 'Dùng nội bộ sau cạo râu', STAFF[3][1])]:
-    stock_delta[(b, p)] += qty
-    inv_tx.append([b, p, 'INTERNAL_USE', qty, None, note, uid_, D(-3, 12)])
-for b, p, qty, note in [(1, 4, -1, 'Vỡ bình xịt khi vận chuyển'), (3, 12, -2, 'Lược gãy răng, không bán được')]:
-    stock_delta[(b, p)] += qty
-    inv_tx.append([b, p, 'DAMAGED', qty, None, note, MANAGER[b], D(-5, 17)])
-for b, p, qty, note in [(2, 1, 2, 'Kiểm kê cuối tuần: dư hàng'), (1, 6, -2, 'Kiểm kê cuối tuần: thiếu hàng')]:
-    stock_delta[(b, p)] += qty
-    inv_tx.append([b, p, 'ADJUSTMENT', qty, None, note, MANAGER[b], D(-2, 20)])
-tref = 'TRANSFER-BR1-CHAIN-%s' % (TODAY - dt.timedelta(days=6)).strftime('%Y%m%d')
-stock_delta[(1, 2)] -= 5
-stock_delta[(2, 2)] += 5
-inv_tx.append([1, 2, 'TRANSFER_OUT', -5, tref, 'Chuyển hàng sang chi nhánh Thảo Điền', MANAGER[1], D(-6, 14)])
-inv_tx.append([2, 2, 'TRANSFER_IN', 5, tref, 'Nhận hàng từ chi nhánh Quận 1', MANAGER[2], D(-6, 15)])
-inv_tx.sort(key=lambda r: r[7])
-LOW = {(1, 13): 3, (2, 10): 4, (3, 20): 2, (2, 8): 0, (3, 3): 5}
-inventories = []
-for b in BRANCH_IDS:
-    for p in PRODUCTS:
-        final = LOW.get((b, p), rnd.randint(12, 60))
-        if (b, p) not in LOW:
-            final = max(final, 6)
-        inventories.append((b, p, final, D(-rnd.randint(0, 6), rnd.randint(9, 20))))
-inv_rows = [(i + 1, *r[:6], r[6], r[7]) for i, r in enumerate(inv_tx)]
-
-# ---------------------------------------------------------------------------------------------
-# 8. NGHỈ PHÉP, ĐỔI CA, BLOG, THÔNG BÁO, NGÀY ĐÓNG CỬA, ĐIỂM DANH QUẢN LÝ
-# ---------------------------------------------------------------------------------------------
-leaves = [
-    (1, 1, BARBERS[1][3], TODAY + dt.timedelta(days=7), TODAY + dt.timedelta(days=8), 'Về quê dự đám cưới người thân', 'PENDING', None, None, None, D(-1, 9)),
-    (2, 2, BARBERS[2][2], TODAY + dt.timedelta(days=3), TODAY + dt.timedelta(days=3), 'Khám sức khỏe định kỳ', 'APPROVED', MANAGER[2], 'Đồng ý, đã xếp người thay ca.', D(-2, 16), D(-3, 10)),
-    (3, 3, STAFF[3][0], TODAY + dt.timedelta(days=13), TODAY + dt.timedelta(days=14), 'Du lịch gia đình', 'REJECTED', MANAGER[3], 'Cuối năm thiếu người, em chọn tuần khác nhé.', D(-1, 11), D(-4, 9)),
-    (4, 1, BARBERS[1][4], TODAY - dt.timedelta(days=5), TODAY - dt.timedelta(days=5), 'Việc gia đình đột xuất', 'APPROVED', MANAGER[1], 'Đã duyệt.', D(-7, 8), D(-8, 20)),
-    (5, 3, BARBERS[3][1], TODAY + dt.timedelta(days=9), TODAY + dt.timedelta(days=9), 'Đổi kế hoạch cá nhân', 'WITHDRAWN', None, None, None, D(-3, 13)),
-]
-swaps = []
-w3 = [s for s in schedules if s[4] > TODAY and s[3] in ALL_BARBERS and s[7] is None]
-sw_pick = defaultdict(list)
-for s in w3:
-    sw_pick[s[1]].append(s)
-for i, (status, br) in enumerate([('PENDING_PEER', 1), ('PENDING_MANAGER', 2), ('REJECTED', 3)], 1):
-    cands = sw_pick[br]
-    a = cands[0]
-    bsc = next(x for x in cands if x[3] != a[3] and x[4] != a[4])
-    swaps.append((i, br, a[3], bsc[3], a[0], bsc[0], status, ['Có việc gia đình buổi chiều', 'Đổi ca để đi học thêm', 'Trùng lịch khám bệnh'][i - 1],
-                  MANAGER[br] if status == 'REJECTED' else None, D(-i, 14)))
-
-BLOG_BODY = ('Bài viết chia sẻ kinh nghiệm thực tế từ đội ngũ Phantom Barber. %s\n\nNội dung chi tiết gồm các bước thực hiện, '
-             'lưu ý với từng dáng mặt và loại tóc, cùng gợi ý sản phẩm phù hợp tại cửa hàng.')
-blogs = [
-    ('cach-chon-kieu-toc-theo-dang-mat', 'Cách chọn kiểu tóc theo dáng mặt', 'Mặt dài, vuông hay tròn mỗi dáng có kiểu tóc riêng.', 'PUBLISHED', BARBERS[1][0], ADMIN_ID, None, D(-12, 9)),
-    ('cham-soc-toc-nhuom-dung-cach', 'Chăm sóc tóc nhuộm đúng cách', 'Giữ màu lâu và hạn chế khô xơ sau khi nhuộm.', 'PUBLISHED', BARBERS[2][0], ADMIN_ID, None, D(-10, 9)),
-    ('bi-quyet-giu-nep-toc-ca-ngay', 'Bí quyết giữ nếp tóc cả ngày', 'Chọn sáp, pomade và cách vuốt cho từng loại tóc.', 'PUBLISHED', BARBERS[3][1], ADMIN_ID, None, D(-8, 9)),
-    ('xu-huong-toc-nam-2027', 'Xu hướng tóc nam 2027', 'Những kiểu tóc được dự đoán lên ngôi.', 'PENDING', BARBERS[1][1], None, None, None),
-    ('lich-su-barbershop-co-dien', 'Lịch sử barbershop cổ điển', 'Từ tiệm cắt tóc phương Tây đến Phantom Barber.', 'DRAFT', MANAGER[2], None, None, None),
-    ('huong-dan-cao-rau-tai-nha', 'Hướng dẫn cạo râu tại nhà', 'Các bước cạo râu an toàn khi không đến tiệm.', 'REJECTED', BARBERS[3][2], ADMIN_ID, 'Nội dung cần bổ sung nguồn tham khảo và cảnh báo an toàn.', None),
-    ('phantom-lounge-thuc-uong-cho-quy-ong', 'Phantom Lounge: thức uống cho quý ông', 'Gợi ý đồ uống thư giãn trong lúc chờ cắt tóc.', 'PUBLISHED', STAFF[1][0], ADMIN_ID, None, D(-5, 9)),
-    ('quy-trinh-kiem-tra-di-ung-thuoc-nhuom', 'Quy trình kiểm tra dị ứng thuốc nhuộm', 'Vì sao bạn cần thử phản ứng trước khi nhuộm.', 'PUBLISHED', MANAGER[1], ADMIN_ID, None, D(-3, 9)),
-]
-blog_rows = [(i, s, t, sm, BLOG_BODY % sm, '/images/blog-%02d.jpg' % i, st, au, rv, rj, pub, D(-14 + i, 9), D(-13 + i, 9))
-             for i, (s, t, sm, st, au, rv, rj, pub) in enumerate(blogs, 1)]
-
-closures = [(1, None, TODAY + dt.timedelta(days=16), TODAY + dt.timedelta(days=17), 'Nghỉ lễ toàn chuỗi', ADMIN_ID, D(-6, 10)),
-            (2, 3, TODAY + dt.timedelta(days=9), TODAY + dt.timedelta(days=9), 'Bảo trì hệ thống điều hòa', MANAGER[3], D(-2, 15))]
-mgr_att = []
-for b in BRANCH_IDS:
-    d = MONDAY
-    while d <= TODAY:
-        mgr_att.append((len(mgr_att) + 1, MANAGER[b], b, d, dt.datetime.combine(d, dt.time(8, rnd.randint(30, 59))), MANAGER[b]))
-        d += dt.timedelta(days=1)
-
-# thông báo
-notifs = []
-
-
-def notify(uid, typ, title, body, ref, read, when):
-    notifs.append((len(notifs) + 1, uid, typ, title, body, ref, read, when))
-
-
-pend = [b for b in bookings if b['status'] == 'PENDING_CONFIRMATION']
-for b in pend[:4]:
-    notify(STAFF[b['branch']][0], 'BOOKING', 'Có lịch mới chờ duyệt', 'Lịch %s đang chờ xác nhận.' % b['code'], b['id'], False, b['created'])
-for b in pend[:2]:
-    notify(MANAGER[b['branch']], 'PENDING_CONFIRM_OVERDUE', 'Lịch chờ duyệt quá hạn', 'Lịch %s chưa được xác nhận quá 30 phút.' % b['code'], b['id'], False, b['created'] + dt.timedelta(minutes=35))
-for b in [x for x in bookings if x['barber'] and x['status'] in ('CONFIRMED', 'CHECKED_IN', 'IN_PROGRESS')][:6]:
-    notify(b['barber'], 'BARBER_ASSIGNED', 'Bạn được gán lịch mới', 'Lịch %s lúc %s.' % (b['code'], b['start'].strftime('%H:%M %d/%m')), b['id'], rnd.random() < 0.5, b['created'] + dt.timedelta(minutes=2))
-for b in BRANCH_IDS:
-    for uid in STAFF_AND_BARBER[b][:4]:
-        notify(uid, 'ROSTER_PUBLISHED', 'Đã công bố lịch ca tuần mới', 'Quản lý đã công bố lịch ca tuần %s.' % WEEKS[1].strftime('%d/%m'), roster_id[(b, WEEKS[1])], rnd.random() < 0.6, D(-3, 18))
-notify(BARBERS[2][2], 'LEAVE_APPROVED', 'Đơn nghỉ phép được duyệt', 'Đơn nghỉ ngày %s đã được duyệt.' % (TODAY + dt.timedelta(days=3)).strftime('%d/%m'), 2, False, D(-2, 16))
-notify(STAFF[3][0], 'LEAVE_REJECTED', 'Đơn nghỉ phép bị từ chối', 'Lý do: cuối năm thiếu người.', 3, False, D(-1, 11))
-notify(swaps[0][3], 'SHIFT_SWAP_REQUEST', 'Có yêu cầu đổi ca', 'Đồng nghiệp muốn đổi ca với bạn.', swaps[0][0], False, D(-1, 14))
-notify(MANAGER[2], 'SHIFT_SWAP_PENDING_APPROVAL', 'Yêu cầu đổi ca chờ duyệt', 'Hai nhân viên đã đồng ý đổi ca, chờ bạn duyệt.', swaps[1][0], False, D(-2, 14))
-notify(BARBERS[1][0], 'BLOG_PUBLISHED', 'Bài viết đã được đăng', 'Bài "Cách chọn kiểu tóc theo dáng mặt" đã được duyệt.', 1, True, D(-12, 10))
-notify(BARBERS[3][2], 'BLOG_REJECTED', 'Bài viết bị từ chối', 'Cần bổ sung nguồn tham khảo và cảnh báo an toàn.', 6, False, D(-4, 11))
-notify(ADMIN_ID, 'BLOG_PENDING', 'Có bài viết chờ duyệt', 'Bài "Xu hướng tóc nam 2027" đang chờ duyệt.', 4, False, D(-1, 17))
-for p, b in [(13, 1), (10, 2), (20, 3), (8, 2)]:
-    notify(MANAGER[b], 'LOW_STOCK', 'Sản phẩm sắp hết hàng', '%s tại chi nhánh còn ít hàng.' % PRODUCTS[p][2], p, False, D(0, 9))
-
-# ---------------------------------------------------------------------------------------------
-# 9. GHI FILE SQL
-# ---------------------------------------------------------------------------------------------
-emit('Branches', ['BranchId', 'Code', 'Name', 'Address', 'Phone', 'OpenTime', 'CloseTime', 'WalkInPausedDate', 'HandoverNote',
-                  'HandoverDate', 'HandoverByUserId', 'HandoverAckByUserId', 'IsActive', 'CreatedAt', 'UpdatedAt'],
-     [(i, c, n, a, p, dt.time(9), dt.time(21), None, None, None, None, None, True, D(-160, 9), D(-160, 9)) for i, c, n, a, p in BRANCHES], identity=True)
-emit('Users', ['UserId', 'Role', 'BranchId', 'FullName', 'MobilePhone', 'Email', 'PasswordHash', 'AvatarUrl', 'FailedLoginCount',
-               'LockoutEndAt', 'IsActive', 'CreatedAt', 'UpdatedAt'], users, identity=True)
-emit('Barbers', ['BarberId', 'TierLevel', 'Bio', 'IsWorking', 'CreatedAt', 'UpdatedAt'],
-     [(u, BARBER_TIER[u], BIOS[BARBER_TIER[u]], True, D(-120, 9), D(-30, 9)) for u in ALL_BARBERS])
-emit('Customers', ['CustomerId', 'UserId', 'GuestFullName', 'GuestMobilePhone', 'AllergyTags', 'AllergyNote', 'CompletedBookingCount',
-                   'BlockedUntilAt', 'CreatedAt', 'UpdatedAt'], [tuple(c) for c in customers], identity=True)
-emit('Services', ['ServiceId', 'CategoryId', 'Name', 'Description', 'ImageUrl', 'DurationMinutes', 'Price', 'HasChemical', 'IsActive',
-                  'CreatedAt', 'UpdatedAt'],
-     [(i, v[0], v[1], v[2], v[3], v[4], v[5], v[6], True, D(-150, 9), D(-150, 9)) for i, v in SERVICES.items()], identity=True)
-emit('Products', ['ProductId', 'CategoryId', 'Sku', 'Name', 'Description', 'ImageUrl', 'UnitPrice', 'CostPrice', 'RequiresAge18',
-                  'IsPreorderable', 'IsActive', 'CreatedAt', 'UpdatedAt'],
-     [(i, v[0], v[1], v[2], v[3], '/images/prod-%02d.jpg' % i, v[4], v[5], v[6], v[7], True, D(-150, 9), D(-150, 9)) for i, v in PRODUCTS.items()], identity=True)
-emit('BarberServices', ['BarberId', 'ServiceId'], [(u, s) for u in ALL_BARBERS for s in SKILLS[BARBER_TIER[u]]])
-emit('BranchInventories', ['BranchId', 'ProductId', 'StockQuantity', 'UpdatedAt'], inventories)
-emit('InventoryTransactions', ['TransactionId', 'BranchId', 'ProductId', 'Type', 'QuantityDelta', 'ReferenceCode', 'Note',
-                               'PerformedByUserId', 'CreatedAt'], inv_rows, identity=True)
-emit('BranchClosures', ['ClosureId', 'BranchId', 'ClosureDate', 'ClosureEndDate', 'Reason', 'CreatedByUserId', 'CreatedAt'], closures, identity=True)
-emit('WeeklyRosters', ['RosterId', 'BranchId', 'WeekStartDate', 'RegistrationDeadline', 'MinShiftsPerStaff', 'Status', 'PublishedByUserId',
-                       'PublishedAt', 'CreatedAt'], rosters, identity=True)
-emit('RosterRequirements', ['RequirementId', 'RosterId', 'WorkDate', 'ShiftId', 'RequiredBarbers', 'RequiredStaff'], requirements, identity=True)
-emit('ShiftRegistrations', ['RegistrationId', 'RosterId', 'UserId', 'WorkDate', 'ShiftId', 'CreatedAt'], registrations, identity=True)
-emit('WorkSchedules', ['ScheduleId', 'BranchId', 'RosterId', 'UserId', 'WorkDate', 'ShiftId', 'CreatedAt', 'AttendedAt', 'AttendedByUserId'],
-     schedules, identity=True)
-emit('ManagerAttendances', ['AttendanceId', 'UserId', 'BranchId', 'WorkDate', 'AttendedAt', 'AttendedByUserId'], mgr_att, identity=True)
-emit('ShiftSwapRequests', ['SwapId', 'BranchId', 'RequesterUserId', 'TargetUserId', 'FromScheduleId', 'ToScheduleId', 'Status', 'Reason',
-                           'ReviewedByUserId', 'CreatedAt'], swaps, identity=True)
-emit('LeaveRequests', ['LeaveRequestId', 'BranchId', 'UserId', 'StartDate', 'EndDate', 'Reason', 'Status', 'ReviewedByUserId',
-                       'ReviewNote', 'ReviewedAt', 'CreatedAt'], leaves, identity=True)
-emit('Bookings', BOOKING_COLS, booking_rows, identity=True)
-emit('BookingServices', ['BookingServiceId', 'BookingId', 'ServiceId', 'ServiceNameSnapshot', 'DurationMinutesSnapshot', 'UnitPrice'], bs_rows, identity=True)
-emit('Violations', ['ViolationId', 'CustomerId', 'BookingId', 'ViolationType', 'IsExcused', 'ExcusedByUserId', 'ExcusedReason', 'ExcusedAt', 'CreatedAt'],
-     [(i, c, bk, t, False, None, None, None, at) for i, (c, bk, t, at) in enumerate(violations, 1)], identity=True)
-emit('Orders', ['OrderId', 'OrderCode', 'BranchId', 'BookingId', 'StaffUserId', 'CustomerId', 'Status', 'Age18Confirmed', 'Subtotal',
-                'DiscountAmount', 'DiscountReason', 'DiscountByUserId', 'FinalAmount', 'CreatedAt'], orders, identity=True)
-emit('OrderItems', ['OrderItemId', 'OrderId', 'ProductId', 'ProductNameSnapshot', 'Quantity', 'UnitPrice', 'UnitCost', 'PrepNote'], order_items, identity=True)
-emit('Payments', ['PaymentId', 'BranchId', 'BookingId', 'OrderId', 'Purpose', 'Method', 'Status', 'Amount', 'PayosOrderCode', 'PaidAt',
-                  'CreatedByUserId', 'CreatedAt'], payments, identity=True)
-emit('BlogPosts', ['PostId', 'Slug', 'Title', 'Summary', 'Content', 'ThumbnailUrl', 'Status', 'AuthorUserId', 'ReviewedByUserId',
-                   'RejectReason', 'PublishedAt', 'CreatedAt', 'UpdatedAt'], blog_rows, identity=True)
-emit('Notifications', ['NotificationId', 'UserId', 'Type', 'Title', 'Body', 'ReferenceId', 'IsRead', 'CreatedAt'], notifs, identity=True)
-
-# 1 vi phạm được ân xá (Admin xem trong "Khách & Vi phạm")
-out.append("UPDATE dbo.Violations SET IsExcused = 1, ExcusedByUserId = %d, ExcusedReason = N'Khách có giấy xác nhận lý do sức khỏe', ExcusedAt = %s "
-           "WHERE ViolationId = (SELECT MIN(ViolationId) FROM dbo.Violations WHERE ViolationType = 'LATE_CANCEL');" % (ADMIN_ID, q(D(-1, 10))))
-# bàn giao ca
-out.append("UPDATE dbo.Branches SET HandoverNote = %s, HandoverDate = %s, HandoverByUserId = %d WHERE BranchId = 1;" % (
-    q('Khách dị ứng PPD đặt 17h, nhớ kiểm tra trước khi nhuộm. Máy sấy số 2 cần bảo dưỡng.'), q(TODAY), STAFF[1][0]))
-out.append("UPDATE dbo.Branches SET HandoverNote = %s, HandoverDate = %s, HandoverByUserId = %d, HandoverAckByUserId = %d WHERE BranchId = 2;" % (
-    q('Tồn kho Kem Dưỡng Ẩm Nam sắp hết, đã báo quản lý.'), q(TODAY), STAFF[2][0], STAFF[2][1]))
-out.append('')
-
-total_fields = sum(r * c for r, c in stats.values())
-header = """SET ANSI_NULLS ON;
-SET QUOTED_IDENTIFIER ON;
-SET XACT_ABORT ON;
-SET NOCOUNT ON;
-GO
-
--- ============================================================================
--- Phantom Barber (PBS) - DỮ LIỆU MẪU ĐẦY ĐỦ (sinh tự động, KHÔNG sửa tay)
--- Sinh bởi: sql/tools/gen_sample_data.py  --today %s --now %s --bookings %d
--- Chỉ dùng cho LOCAL/DEV. Yêu cầu chạy sau 01_schema và 02_seed_reference, trên DB chưa có Users.
--- Mật khẩu mọi tài khoản mẫu: Admin@123
---   Admin            0900000001
---   Branch Manager   0900000011 (Q1) | 0900000012 (Thảo Điền) | 0900000013 (Bình Thạnh)
---   Staff            0900000021..0900000026   (2 người/chi nhánh)
---   Barber           0900000101..0900000115   (5 người/chi nhánh; 101,106,111 là MASTER)
---   Khách có TK      0900001001..0900001020   (khách 0900001007 đang bị khóa đặt lịch online)
--- Tổng số giá trị trường: %d (%d bảng có dữ liệu)
--- ============================================================================
-
-BEGIN TRY
-    BEGIN TRANSACTION;
-
-    IF EXISTS (SELECT 1 FROM dbo.Users)
-        THROW 50001, N'Database đã có người dùng. Chạy 00_drop_all.sql rồi 01, 02, 03 để dựng lại từ đầu.', 1;
-    IF (SELECT COUNT(*) FROM dbo.Categories) <> 6 OR (SELECT COUNT(*) FROM dbo.Shifts) <> 2 OR (SELECT COUNT(*) FROM dbo.CancelReasons) <> 8
-        THROW 50002, N'Thiếu dữ liệu tham chiếu. Hãy chạy 02_seed_reference_v4_3.sql trước.', 1;
-
-""" % (args.today, args.now, args.bookings, total_fields, len(stats))
-footer = """
-    COMMIT TRANSACTION;
-    PRINT N'Đã nạp dữ liệu mẫu thành công.';
-END TRY
-BEGIN CATCH
-    IF @@TRANCOUNT > 0 ROLLBACK TRANSACTION;
-    THROW;
-END CATCH;
-GO
-"""
-body = '\n'.join('    ' + ln if ln else '' for ln in '\n'.join(out).split('\n'))
-with open(args.out, 'w', encoding='utf-8-sig', newline='\n') as f:
-    f.write(header + body + footer)
-
-print('Đã ghi', os.path.abspath(args.out))
-print('%-24s %6s %6s %8s' % ('Bảng', 'Dòng', 'Cột', 'Trường'))
-for t, (r, c) in stats.items():
-    print('%-24s %6d %6d %8d' % (t, r, c, r * c))
-print('TỔNG TRƯỜNG: %d  | lịch hẹn: %d (chờ duyệt trùng giờ: %d)' % (total_fields, len(bookings), conflict_bookings))
-from collections import Counter
-print('Trạng thái lịch:', dict(Counter(b['status'] for b in bookings)))
-print('Nguồn lịch:', dict(Counter(b['source'] for b in bookings)))
+if __name__ == '__main__':
+    main()

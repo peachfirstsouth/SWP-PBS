@@ -1,4 +1,4 @@
-# Safety Constraints — Hallo Barber (PBS)
+# Safety Constraints — Phantom Barber (PBS)
 
 1. **Zero Secret Leakage:** Không ghi cứng mật khẩu, JWT secret, connection string, PayOS secret, Turnstile secret vào mã nguồn, log, hoặc artifact `.sdd/`.
 2. **Sensitive Field Isolation:**

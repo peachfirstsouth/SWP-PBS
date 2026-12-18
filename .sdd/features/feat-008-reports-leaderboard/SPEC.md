@@ -1,11 +1,11 @@
-# SPEC.md — `feat-008-reports-leaderboard` (Phase 7: 2-Tier Reports, Barber Retention Rate & Leaderboard)
+# SPEC.md — `feat-008-reports-leaderboard` (Phase 7: 2-Tier Reports, Barber Retention Rate, Revenue/Payroll Excel Exports & Leaderboard)
 
 > **Feature Slug:** `feat-008-reports-leaderboard`
-> **Version:** `2.1.0` (SemVer — Minor Feature Expansion for V4.3)
-> **Status:** `APPROVED & LOCKED`
-> **Spec Depth:** `Formal` (Financial accuracy across 3 fixed time axes, Barber Retention Rate in productivity report, strict `BARBER` commission privacy on leaderboard, mandatory max 365-day query range guard, and 0-JOIN cashflow aggregation)
+> **Version:** `2.2.0` (SemVer — Minor Feature Expansion: merged `plans/261217-bang-luong-excel/` — `type=payroll` + 4-sheet Excel export, and `type=revenue-detail` + 3-sheet Excel export)
+> **Status:** `DRAFT`
+> **Spec Depth:** `Formal` (Financial accuracy across 3 fixed time axes, Barber Retention Rate, Revenue 3-sheet Excel export, Monthly Payroll 4-sheet Excel export, strict `BARBER` commission privacy on leaderboard, mandatory max 365-day query range guard, and 0-JOIN cashflow aggregation)
 > **Architecture Profile:** `.sdd/architecture-profile.md` (`v1.0.0` — `APPROVED`)
-> **Single Source of Truth:** `docs/BUSINESS_SPEC_V4.3.md` (§8, §8.1, §8.2, §9), `docs/API_REGISTRY.md` (`v2.1.0` — `RPT-01..02`), `docs/FRONTEND_STANDARDS.md` (§6.3, §7)
+> **Single Source of Truth:** `docs/BUSINESS_SPEC_V4.3.md` (§8, §8.1, §8.2, §9), `docs/API_REGISTRY.md` (`v2.4.0` — `RPT-01..02`), `plans/261217-bang-luong-excel/plan.md`
 
 ---
 
@@ -33,6 +33,8 @@ Implement Phase 7 management & barber reporting under the **API v2.1.0 contract 
 - **REQ-002 (Event-driven — `type=dashboard`):** WHEN `BM` or `ADMIN` calls `GET /api/v1/reports/management?type=dashboard` (`RPT-01`), the system SHALL return KPI totals for `today`/`week`/`month` scoped to `currentUser.BranchId` for `BM` or chain-wide with branch breakdown for `ADMIN`.
 - **REQ-003 (Event-driven — `type=cashflow` — Axis 1: `Payments.PaidAt`):** WHEN `BM` or `ADMIN` calls `GET /api/v1/reports/management?type=cashflow&from=&to=` (`RPT-01`), the system SHALL aggregate `PAID` rows from `Payments` filtered strictly by **`Payments.PaidAt`** and **`Payments.BranchId`** with **0 JOIN** (broken down by `Method` `CASH`/`PAYOS` and `Purpose` `BOOKING`/`POS`).
 - **REQ-004 (Event-driven — `type=revenue` — Axis 2: `Bookings.CompletedAt` & `Orders.CreatedAt`):** WHEN `BM` or `ADMIN` calls `GET /api/v1/reports/management?type=revenue&from=&to=` (`RPT-01`), the system SHALL compute service revenue (`Bookings.CompletedAt`), POS revenue (`Orders.CreatedAt`, `Status == 'COMPLETED'`), COGS (`SUM(OrderItems.Quantity * OrderItems.UnitCost)`), `GrossProfit = (ServiceRevenue + PosRevenue) - Cogs`, snapshot `CommissionAmount`, and voucher discount audit list (`DiscountAmount > 0` with `DiscountReason` and `DiscountByUserId`).
+- **REQ-004A (Event-driven — `type=revenue-detail`):** WHEN `BM` or `ADMIN` calls `GET /api/v1/reports/management?type=revenue-detail&from=&to=` (`RPT-01`), the system SHALL return per-booking/order rows (date, branch, code, revenue, COGS) using the exact same date & branch filters as `type=revenue`, enabling FE `useRevenueExport.ts` to generate a 3-sheet Excel workbook (*Theo ngày*, *Theo tháng*, *Chi tiết*).
+- **REQ-004B (Event-driven — `type=payroll`, merged from `plans/261217-bang-luong-excel/plan.md`):** WHEN `BM` (forced to own `BranchId`) or `ADMIN` calls `GET /api/v1/reports/management?type=payroll&from=&to=` (`RPT-01`), the system SHALL return `PayrollDto` (`People`, `Shifts` [present/absent/upcoming], `Commissions` filtered by `Bookings.CompletedAt` using snapshot `CommissionAmount`, and approved leave counts) for `BARBER` and `STAFF` only (excluding `BRANCH_MANAGER` and `ADMIN`; salaries are NOT persisted in DB). Approved leaves are not deducted (shifts already removed from `WorkSchedules`).
 - **REQ-005 (Event-driven — `type=productivity` — Axis 3: `Bookings.StartAt` + `retentionRate`):** WHEN `BM` or `ADMIN` calls `GET /api/v1/reports/management?type=productivity&from=&to=` (`RPT-01`), the system SHALL aggregate `COMPLETED` bookings per barber filtered strictly by **`Bookings.StartAt`** using immutable snapshot `Bookings.CommissionAmount`, AND compute **`retentionRate`** (`decimal`, `0.0..100.0`, rounded to 1 decimal place) per barber (V4.3 §8):
   - Among distinct `CustomerId`s who had `COMPLETED` bookings with that `BarberId` in `[from, to]`, count customers who returned to explicitly book that same `BarberId` **`>= 2` times** (`COUNT(*) >= 2` in period).
   - `retentionRate = uniqueCustomers == 0 ? 0 : Math.Round(returningCustomers * 100m / uniqueCustomers, 1)`.
@@ -44,7 +46,7 @@ Implement Phase 7 management & barber reporting under the **API v2.1.0 contract 
 - **REQ-008 (Event-driven — `type=leaderboard` — Strict Commission Privacy):** WHEN `BARBER` calls `GET /api/v1/reports/barber?type=leaderboard&period=week|month` (`RPT-02`), the system SHALL rank barbers by `COMPLETED` count and `% KPI` against `BARBER_MONTHLY_KPI_BOOKINGS` using a dedicated DTO that **omits `CommissionAmount` completely** (NEVER returning any other barber's commission amount).
 
 ### 3.3. Frontend Console Screens (`pbs-fe`)
-- **REQ-009 (Ubiquitous):** Implement `src/types/reports.ts`, `src/api/reports.api.ts` (`// API_ID: RPT-01`, `RPT-02`), `/console/dashboard`, `/console/reports/cashflow`, `/console/reports/revenue`, `/console/reports/productivity` (displaying `retentionRate` `%` column + time-axis caption), `/console/leaderboard`, and `/console/barber/commissions` using pure CSS Modules ("The Dark Room", `lining-nums tabular-nums`, Ponytail ~400 lines/file).
+- **REQ-009 (Ubiquitous):** Implement `src/types/reports.ts`, `src/api/reports.api.ts` (`// API_ID: RPT-01`, `RPT-02`), `/console/dashboard`, `/console/reports/cashflow`, `/console/reports/revenue` (with 3-sheet Excel export via `useRevenueExport.ts`), `/console/reports/productivity` (displaying `retentionRate` `%` column + time-axis caption + **"Xuất bảng lương"** button & month selector via `usePayrollExport.ts` producing a 4-sheet Excel workbook: **Bảng lương** with formula `lương cứng − (ca vắng × lương cứng / số ca được phân) + hoa hồng + thưởng chỉ tiêu + phụ cấp − tạm ứng − khấu trừ khác` & total row, **Mức lương** for user input, **Chấm công**, **Hoa hồng** matching total commission, labeled **"TẠM TÍNH"** if month has not ended), `/console/leaderboard`, and `/console/barber/commissions`.
 
 ---
 
@@ -64,7 +66,7 @@ Reads existing `Payments`, `Bookings`, `Orders`, `OrderItems`, `Users`, `Branche
 ### 5.2. Registered API v2.1.0 Endpoints (2 REST Endpoints)
 | API_ID | Method | Endpoint | Roles | Summary |
 | :--- | :--- | :--- | :--- | :--- |
-| `RPT-01` | `GET` | `/api/v1/reports/management` | `BM`, `ADMIN` | `?type=dashboard\|cashflow\|revenue\|productivity\|leaderboard` (max 365 days, 3 fixed time axes, `productivity` includes `retentionRate`). |
+| `RPT-01` | `GET` | `/api/v1/reports/management` | `BM`, `ADMIN` | `?type=dashboard\|cashflow\|revenue\|revenue-detail\|payroll\|productivity\|leaderboard` (max 365 days, 3 fixed time axes, `productivity` includes `retentionRate`, `revenue-detail` & `payroll` drive Excel exports). |
 | `RPT-02` | `GET` | `/api/v1/reports/barber` | `BARBER` | `?type=commissions\|leaderboard` (max 365 days, strictly hides other barbers' commissions). |
 
 ---
@@ -107,6 +109,12 @@ Reads existing `Payments`, `Bookings`, `Orders`, `OrderItems`, `Users`, `Branche
 
 ## Changelog
 
+### v2.2.0 (2026-12-17)
+- **Merged `plans/261217-bang-luong-excel/plan.md` & Revenue Export Sync (`API_REGISTRY.md` `v2.4.0`):**
+  - Added `RPT-01?type=payroll` (BE `PayrollDto`, BM branch-scoped, excludes managers, commissions by `Bookings.CompletedAt`, salaries not stored in DB) and FE 4-sheet Excel export (`usePayrollExport.ts`: *Bảng lương*, *Mức lương*, *Chấm công*, *Hoa hồng*; *"TẠM TÍNH"* warning for ongoing month).
+  - Added `RPT-01?type=revenue-detail` and FE 3-sheet Excel export (`useRevenueExport.ts`: *Theo ngày*, *Theo tháng*, *Chi tiết*).
+  - Noted payroll risks: no check-in/out clock (no late/overtime), schedule/leave edits post-payout alter re-exports, BHXH/PIT out of scope.
+
 ### v2.1.0 (2026-12-13)
 - **V4.3 Barber Retention Rate (`RPT-01?type=productivity`):** Added `retentionRate` (`%` of customers returning to explicitly book the same barber `>= 2` times among `COMPLETED` bookings in period, V4.3 §8) along with `uniqueCustomers` and `returningCustomers`.
 - Aligned references with `BUSINESS_SPEC_V4.3.md` (29 tables, 27 PolicySettings), `API_REGISTRY.md` `v2.1.0`, `Orders.Status == 'COMPLETED'` filter in `type=revenue`, and Ponytail lite-code standards.
@@ -121,15 +129,14 @@ Reads existing `Payments`, `Bookings`, `Orders`, `OrderItems`, `Users`, `Branche
 
 ## AI Agent Recommendation
 - Status: PENDING HUMAN REVIEW
-- Scope: `.sdd/features/feat-008-reports-leaderboard/SPEC.md` (`v2.1.0`, `DRAFT`)
-- Recommendation: Review and approve `SPEC.md` `v2.1.0` alongside `PLAN.md` `v2.1.0` and `TASKS.md` `v2.1.0`.
-- Evidence: `docs/API_REGISTRY.md` (`v2.1.0` — `RPT-01..02`), `docs/BUSINESS_SPEC_V4.3.md` (§8, §8.1, §8.2).
-- Risks and assumptions: `retentionRate` uses `Bookings` (`Status == 'COMPLETED'`, `BarberId != null`, filtered by `StartAt`) with zero extra tables.
-- Required human decision: Approve `SPEC.md`, `PLAN.md`, and `TASKS.md` (`v2.1.0`) via `/sdd-review`.
+- Scope: `.sdd/features/feat-008-reports-leaderboard/SPEC.md` (`v2.2.0` — Merged `plans/261217-bang-luong-excel/`, added `type=payroll` & `type=revenue-detail`)
+- Recommendation: Human Director approve and lock `SPEC.md` `v2.2.0` along with `PLAN.md` & `TASKS.md` `v2.2.0`.
+- Evidence: `pbs-be/Pbs.Api/Features/Reports/ReportService.cs`, `ReportDtos.cs`, `pbs-fe/src/features/reports/usePayrollExport.ts`, `useRevenueExport.ts`, `plans/261217-bang-luong-excel/plan.md`.
+- Required human decision: Approve `SPEC.md` `v2.2.0` via `/sdd-review`.
 
 ## Human Final Review
 - Status: APPROVED
-- Decision: Đã duyệt `SPEC.md` `v2.1.0` (`REQ-001..009`, `AC-01..04`, `RPT-01..02`, 365-day guard, 3 trục thời gian, `retentionRate`, commission privacy) và khóa đặc tả Phase 7.
+- Decision: Phê duyệt đồng bộ v2.2.0 (RPT-01..02, ghép plan bảng lương Excel 4 sheet & xuất doanh thu 3 sheet).
 - Reviewer: Nam, Human Director
-- Reviewed at: 2026-12-13T23:00:26+07:00
-- Follow-up: Duyệt `PLAN.md`, `TASKS.md` và triển khai `TASK-001..TASK-004`.
+- Reviewed at: 2026-12-17T14:20:15+07:00
+- Follow-up: SPEC đã khóa APPROVED & LOCKED; dùng làm nguồn sự thật duy nhất cho PLAN/TASKS và kiểm định.

@@ -1,7 +1,7 @@
-# CONSTITUTION.md — Hiến pháp Kỹ thuật Hallo Barber (PBS)
+# CONSTITUTION.md — Hiến pháp Kỹ thuật Phantom Barber Shop (PBS)
 
-> **Version:** 1.0.0
-> **Status:** PENDING HUMAN REVIEW
+> **Version:** 2.0.0 (Synced with SRS, SDS & API Registry v2.4.0 — Approved by Human Director)
+> **Status:** Approved
 > **Thay đổi tài liệu này bắt buộc đi qua quy trình RFC (`/sdd-rfc --approve=<rfc-number>`). `/sdd-review` không thay thế RFC khi sửa `CONSTITUTION.md`.**
 
 ---
@@ -23,9 +23,9 @@
 - Mọi thay đổi xuống pha lập kế hoạch (`PLAN.md`), phân rã (`TASKS.md`), và thực thi (`/add-execute`) phải đọc block `Human Final Review` đã lưu bền vững với `Status: APPROVED`.
 
 ### GOV-02 — Single Source of Truth & Anti-Hallucination
-- Mọi tính năng phải tuân thủ 4 tài liệu gốc: `docs/BUSINESS_SPEC_V4.2.md`, `docs/API_REGISTRY.md`, `docs/FRONTEND_STANDARDS.md`, `docs/IMPLEMENTATION_PLAN.md`.
-- Cấm tự ý tạo REST endpoint hoặc SignalR Hub ngoài danh mục `docs/API_REGISTRY.md`. Mọi Controller Action và hàm gọi API ở `pbs-fe/src/api/*.api.ts` phải gắn comment `// API_ID: <Mã_API>`.
-- Cấm tự ý thêm bảng, cột, hoặc trạng thái `Bookings.Status` ngoài 28 bảng và 7 trạng thái đã chốt.
+- Mọi tính năng phải tuân thủ tài liệu gốc: `docs/BUSINESS_SPEC_V4.3.md`, `docs/API_REGISTRY.md` (`v2.4.0`: **73 REST Endpoints + 1 SignalR Hub**), `docs/FRONTEND_STANDARDS.md`, `docs/IMPLEMENTATION_PLAN.md`, `docs/srs/SRS_PBS.docx`, `docs/sds/PBS_SDS_Final.docx`.
+- Cấm tự ý tạo REST endpoint hoặc SignalR Hub ngoài danh mục `docs/API_REGISTRY.md` (`v2.4.0`). Mọi Controller Action và hàm gọi API ở `pbs-fe/src/api/*.api.ts` phải gắn comment `// API_ID: <Mã_API>`.
+- Cấm tự ý thêm bảng, cột, hoặc trạng thái `Bookings.Status` ngoài **32 bảng** (6 ERD Zones A–F) và 7 trạng thái đã chốt.
 
 ---
 
@@ -42,7 +42,7 @@
 - Mỗi màn hình tổ chức tối đa 3 file phẳng: `<Page>.tsx` (JSX thuần), `use<Page>.ts` (logic + TanStack Query), `<Page>.module.css` (CSS Modules thuần). Không dùng Tailwind, CSS-in-JS, inline `style={{...}}`, hoặc thư viện animation/`transition`/`@keyframes`.
 
 ### ARC-03 — Đồng nhất Dữ liệu & Thời gian
-- Schema SQL Server (`pbs-be/sql/01_schema_v4_2.sql`) là chuẩn dữ liệu gốc: 28 bảng, 6 Composite Indexes, 3 Filtered Indexes, 24 khóa `PolicySettings`.
+- Schema SQL Server (`pbs-be/sql/01_schema_v4_3.sql` + migrations `06`–`14`) là chuẩn dữ liệu gốc: **32 bảng** (6 ERD Zones A–F), **13 custom indexes**, **21 khóa `PolicySettings`**.
 - Múi giờ thống nhất `UTC+7` (`SE Asia Standard Time` trên AWS RDS, `Asia/Ho_Chi_Minh` trên EC2).
 
 ### ARC-04 — Tuân thủ Architecture Profile
@@ -58,7 +58,7 @@
 - Lỗi nghiệp vụ ném `BusinessException` (400/403/404/409) để Global Exception Middleware xử lý thống nhất.
 
 ### ENG-02 — Đặt tên & Khả năng Truy vết
-- Đặt tên biến/DTO/trường khớp tuyệt đối thuật ngữ trong `docs/BUSINESS_SPEC_V4.2.md` (`GroupCode`, `GuestAccessToken`, `BarberNote`, `CommissionAmount`, `StockQuantity`, `BlockedUntilAt`).
+- Đặt tên biến/DTO/trường khớp tuyệt đối thuật ngữ trong `docs/BUSINESS_SPEC_V4.3.md` (`GroupCode`, `GuestAccessToken`, `BarberNote`, `CommissionAmount`, `StockQuantity`, `BlockedUntilAt`).
 - Mọi task thực thi phải truy vết được ngược về `SPEC.md` (EARS ID) và `API_ID` trong `docs/API_REGISTRY.md`.
 
 ### ENG-03 — Verification Commands (Cổng Kiểm định Bắt buộc)

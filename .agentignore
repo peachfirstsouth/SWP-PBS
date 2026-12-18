@@ -1,4 +1,4 @@
-# .agentignore — Hallo Barber (PBS)
+# .agentignore — Phantom Barber (PBS)
 # Exclude secrets, build artifacts, dependencies, and VCS metadata from AI agents
 
 # Common / Secrets

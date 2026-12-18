@@ -1,4 +1,4 @@
-# SDD + ADD Bootstrap Review — Hallo Barber (PBS)
+# SDD + ADD Bootstrap Review — Phantom Barber (PBS)
 
 > **Review Target:** Khởi tạo khung SDD + ADD (`/sdd-init`) cho `C:\Nam\PBS`
 > **Generated At:** 2026-12-09
@@ -19,7 +19,7 @@
 
 ## 2. Governance Assumptions (Giả định Quản trị Đã Áp dụng)
 
-1. **Bảo toàn tuyệt đối quy chuẩn Hallo Barber:** Không ghi đè Mục 1–5 của `AGENTS.md`; chỉ bổ sung Mục 6 (8 sections SDD/ADD governance) vào cuối `AGENTS.md`.
+1. **Bảo toàn tuyệt đối quy chuẩn Phantom Barber:** Không ghi đè Mục 1–5 của `AGENTS.md`; chỉ bổ sung Mục 6 (8 sections SDD/ADD governance) vào cuối `AGENTS.md`.
 2. **Tuân thủ layout thực tế:** Không tạo `src/{domain,usecase,interface,infra,shared}/` và `tests/` ở thư mục gốc vì dự án sử dụng layout `pbs-be/` + `pbs-fe/` và cấm tách nhiều project Clean Architecture.
 3. **Giữ `ENG-03` ở trạng thái chưa khóa:** Chưa điền cứng verification command vào `CONSTITUTION.md` khi chưa có `.csproj` / `package.json` và Human chưa chốt test runner / linter.
 4. **Cài đặt giao thức cục bộ:** Sao chép `_shared/ai-review-protocol.md` và `_shared/architecture-profile-protocol.md` vào `.claude/skills/_shared/` để đường dẫn nội bộ trong repo luôn hợp lệ (các slash command SDD/ADD đã sẵn có trong plugin `sddadd`).
@@ -47,16 +47,16 @@
 
 ## AI Agent Recommendation
 - Status: PENDING HUMAN REVIEW
-- Scope: Bootstrap khung SDD + ADD (`/sdd-init`) cho Hallo Barber (PBS)
+- Scope: Bootstrap khung SDD + ADD (`/sdd-init`) cho Phantom Barber (PBS)
 - Recommendation: Human Director rà soát và phê duyệt phạm vi bootstrap tại `.sdd/reviews/init.md` và chốt các `CONFIGURATION GAP` trong `.sdd/architecture-profile.md` (`.NET 8` vs `.NET 10`, test runner, exact verification commands) trước khi chạy `/sdd-plan` hoặc `/sdd-tasks`. Có thể chạy trước `/sdd-context --feature=feat-001-<feature-name>` và `/sdd-spec` nếu muốn bắt đầu đặc tả Phase 0/Phase 1 ngay.
 - Evidence: Toàn bộ file đã tạo và kiểm tra cấu trúc thực tế của `C:\Nam\PBS` (`AGENTS.md`, `pbs-be/AGENTS.md`, `pbs-fe/AGENTS.md`, `docs/BUSINESS_SPEC_V4.2.md`, `docs/API_REGISTRY.md`, `docs/FRONTEND_STANDARDS.md`, `docs/IMPLEMENTATION_PLAN.md`; chưa có `.git`, `.csproj`, `package.json`).
 - Risks and assumptions: Giữ nguyên kiến trúc Modular Monolith 1-project Feature Slice (BE) và 3-file flat CSS Modules (FE) thay cho cấu trúc `src/{domain,usecase,interface,infra,shared}` mặc định; `ENG-03` verification commands để `PENDING HUMAN REVIEW` đến khi chốt binding.
-- Alternatives considered: (1) Ghi đè `AGENTS.md` bằng template 8 mục chuẩn và tạo `src/{domain,usecase,...}` — loại bỏ vì sẽ phá hủy quy chuẩn Hallo Barber đang có hiệu lực. (2) Tự ý chọn `.NET 8` + `xUnit` + `Vitest` — loại bỏ vì vi phạm nguyên tắc không tự suy đoán binding trong Architecture Profile Protocol.
+- Alternatives considered: (1) Ghi đè `AGENTS.md` bằng template 8 mục chuẩn và tạo `src/{domain,usecase,...}` — loại bỏ vì sẽ phá hủy quy chuẩn Phantom Barber đang có hiệu lực. (2) Tự ý chọn `.NET 8` + `xUnit` + `Vitest` — loại bỏ vì vi phạm nguyên tắc không tự suy đoán binding trong Architecture Profile Protocol.
 - Required human decision: Human Director phê duyệt phạm vi bootstrap trong `.sdd/reviews/init.md` và xác nhận technology bindings + verification commands trong `.sdd/architecture-profile.md` bằng `/sdd-review`.
 
 ## Human Final Review
 - Status: APPROVED
-- Decision: Phê duyệt phạm vi bootstrap SDD + ADD cho Hallo Barber (PBS), chế độ Local-only (không dùng Git), giữ nguyên quy chuẩn AGENTS.md và layout pbs-be/ + pbs-fe/.
+- Decision: Phê duyệt phạm vi bootstrap SDD + ADD cho Phantom Barber (PBS), chế độ Local-only (không dùng Git), giữ nguyên quy chuẩn AGENTS.md và layout pbs-be/ + pbs-fe/.
 - Reviewer: Nam, Human Director
 - Reviewed at: 2026-12-09T00:33:13+07:00
 - Follow-up: Triển khai feature đầu tiên feat-001-db-schema-seed theo quy trình SDD.

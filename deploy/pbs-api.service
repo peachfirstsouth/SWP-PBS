@@ -1,5 +1,5 @@
 [Unit]
-Description=Hallo Barber PBS ASP.NET Core API
+Description=Phantom Barber PBS ASP.NET Core API
 After=network-online.target
 Wants=network-online.target
 

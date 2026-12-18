@@ -2,7 +2,7 @@
 
 ## 1. TL;DR (30 giây)
 
-- **Dự án:** Phantom Barber (PBS; tên cũ trong tài liệu: Hallo Barber) — Hệ thống đặt lịch cắt tóc, điều phối quầy lễ tân realtime, thanh toán (Cash/PayOS), bán lẻ POS, quản lý kho, lịch ca/nghỉ phép, blog và báo cáo chuỗi chi nhánh.
+- **Dự án:** Phantom Barber (PBS; tên cũ trong tài liệu: Phantom Barber) — Hệ thống đặt lịch cắt tóc, điều phối quầy lễ tân realtime, thanh toán (Cash/PayOS), bán lẻ POS, quản lý kho, lịch ca/nghỉ phép, blog và báo cáo chuỗi chi nhánh.
 - **Giao thức chính:** REST API (`/api/v1/*`, **73 endpoints** khóa cứng trong `docs/API_REGISTRY.md` v2.4) + SignalR WebSocket Hub (`/hubs/reception`, 1 hub) + HttpOnly Signed Cookie cho `Guest`.
 - **Stack thực tế (mã đã chạy; `.sdd/architecture-profile.md` có thể chưa cập nhật):**
   - Backend (`pbs-be`): ASP.NET Core Web API (**.NET 8**) + EF Core + Microsoft SQL Server (dev: instance local `.\P1MAN`, DB `PhantomBarberDb`; prod dự kiến AWS RDS, `UTC+7`). **32 bảng**; schema `pbs-be/sql/01_schema_v4_3.sql` (đã gộp sẵn điểm danh, `ManagerAttendances`, nguồn lịch `PHONE`). Dựng DB: `pbs-be/sql/run_init.ps1` (`00_drop_all` → `01_schema` → `02_seed_reference` → `03_seed_sample_data` ~10.000 trường do `sql/tools/gen_sample_data.py` sinh; mật khẩu mẫu `Admin@123`). Các file `06`–`14` chỉ để nâng cấp DB cũ.

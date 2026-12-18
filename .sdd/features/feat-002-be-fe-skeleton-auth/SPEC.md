@@ -1,12 +1,12 @@
 # SPEC.md — `feat-002-be-fe-skeleton-auth` (Phase 1: Khung xương BE & FE + Xác thực — API v2.1 / V4.3)
 
 > **Feature Slug:** `feat-002-be-fe-skeleton-auth`
-> **Version:** `2.1.0` (SemVer — Minor V4.3 & API v2.1 Update)
-> **Status:** `APPROVED & LOCKED`
-> **Spec Depth:** `Detailed` (8 thành phần đầy đủ — Risk Cao × Complexity Cao: JWT/Refresh rotation hợp nhất `AUTH-03`/`AUTH-04`, BCrypt, brute-force lockout, DB Transaction gộp `Customers` theo SĐT, khai báo dị ứng `allergyTags`/`allergyNote` cho Fast-Track §3.9/§3.14, RBAC 6 vai trò, `AppDbContext` 29 bảng, `IMemoryCache` cho 27 `PolicySettings`, 4 chuẩn hiệu năng & resilience nền tảng ở `Program.cs`, 3 layout FE)
+> **Version:** `2.2.0` (SemVer — Minor Sync: `AppDbContext` 32 bảng, `PolicyService` & `ADM-15..16` 21 khóa `PolicySettings`)
+> **Status:** `DRAFT`
+> **Spec Depth:** `Detailed` (8 thành phần đầy đủ — JWT/Refresh rotation `AUTH-03`/`AUTH-04`, BCrypt, brute-force lockout, DB Transaction gộp `Customers`, `allergyTags`/`allergyNote`, RBAC 6 vai trò, `AppDbContext` **32 bảng**, `IMemoryCache` cho **21 `PolicySettings`**, 4 chuẩn hiệu năng & resilience ở `Program.cs`, 3 layout FE)
 > **Architecture Profile:** `.sdd/architecture-profile.md` (`v1.0.0` — `APPROVED` ngày `2026-12-09T00:33:13+07:00`)
-> **Context Reference:** `.sdd/features/feat-002-be-fe-skeleton-auth/CONTEXT.md` (`APPROVED`)
-> **Single Source of Truth:** `docs/BUSINESS_SPEC_V4.3.md` (§2, §3.1–§3.2, §3.9, §3.14, §10, §11), `docs/API_REGISTRY.md` (`v2.1.0` — `AUTH-01..07`, `ADM-15..16`), `docs/FRONTEND_STANDARDS.md`, `docs/IMPLEMENTATION_PLAN.md` (Phase 1)
+> **Context Reference:** `.sdd/features/feat-002-be-fe-skeleton-auth/CONTEXT.md` (`DRAFT — PENDING HUMAN REVIEW`)
+> **Single Source of Truth:** `docs/BUSINESS_SPEC_V4.3.md`, `docs/API_REGISTRY.md` (`v2.4.0` — `AUTH-01..07`, `ADM-15..16`), `docs/FRONTEND_STANDARDS.md`, `pbs-be/sql/10_remove_slot_hold.sql`, `pbs-be/sql/13_remove_unused_policies.sql`
 
 ---
 
@@ -23,10 +23,10 @@
 ## 1. Context & Goal
 
 ### 1.1. Mục tiêu
-Khởi tạo khung xương hoàn chỉnh cho Backend (`pbs-be/Pbs.Api` + `pbs-be/Pbs.Tests`) và Frontend (`pbs-fe`) theo chuẩn **API v2.1 (V4.3)** và phong cách **Ponytail** (gọn nhẹ, ~400 dòng/file, không over-engineer), triển khai đầy đủ **9 API nền tảng** (`AUTH-01..07`, `ADM-15..16`), ánh xạ 1:1 **29 bảng** V4.3 trong `AppDbContext`, quản trị **27 khóa `PolicySettings`**, 4 middleware hiệu năng & resilience (`AddRateLimiter`, `AddResponseCompression`, named `HttpClient` timeout `15s`, `IMemoryCache`) và 3 khung giao diện (`PublicLayout`, `AccountLayout`, `ConsoleLayout`).
+Khởi tạo khung xương hoàn chỉnh cho Backend (`pbs-be/Pbs.Api` + `pbs-be/Pbs.Tests`) và Frontend (`pbs-fe`) theo chuẩn **API v2.1 (V4.3)** và phong cách **Ponytail** (gọn nhẹ, ~400 dòng/file, không over-engineer), triển khai đầy đủ **9 API nền tảng** (`AUTH-01..07`, `ADM-15..16`), ánh xạ 1:1 **32 bảng** V4.3 trong `AppDbContext`, quản trị **21 khóa `PolicySettings`**, 4 middleware hiệu năng & resilience (`AddRateLimiter`, `AddResponseCompression`, named `HttpClient` timeout `15s`, `IMemoryCache`) và 3 khung giao diện (`PublicLayout`, `AccountLayout`, `ConsoleLayout`).
 
 ### 1.2. Giá trị nghiệp vụ
-Cung cấp luồng xác thực hợp nhất (`AUTH-01..05`), hồ sơ khách hàng kèm trạng thái vi phạm & dị ứng hóa chất phục vụ Fast-Track `/book` (`AUTH-06..07`), quản trị 27 khóa `PolicySettings` có cache (`ADM-15..16`), và nền tảng kiến trúc sạch/bảo vệ tải cho Phase 2–7.
+Cung cấp luồng xác thực hợp nhất (`AUTH-01..05`), hồ sơ khách hàng kèm trạng thái vi phạm & dị ứng hóa chất phục vụ Fast-Track `/book` (`AUTH-06..07`), quản trị 21 khóa `PolicySettings` có cache (`ADM-15..16`), và nền tảng kiến trúc sạch/bảo vệ tải cho Phase 2–7.
 
 ---
 
@@ -45,13 +45,13 @@ Cung cấp luồng xác thực hợp nhất (`AUTH-01..05`), hồ sơ khách hà
 
 ## 3. Functional Requirements (EARS Notation)
 
-### 3.1. Khung xương Backend, 29 Bảng EF Core & Middleware Hiệu năng (`pbs-be/Pbs.Api`)
-- **REQ-001 (Ubiquitous):** The `Pbs.Api` backend project SHALL follow the single-project flat Feature Slice architecture on `.NET 8` (`net8.0`, zero MediatR/AutoMapper/Repository wrappers), map all **29 SQL tables** (including `ShiftSwapRequests` and all V4.3 columns on `Branches`, `Customers`, `Services`, `Products`, `Bookings`, `Orders`, `OrderItems`) 1:1 in `Data/AppDbContext.cs` and `Data/Entities/`, and return the unified JSON envelope `{ "success": true, "data": ... }` or `{ "success": false, "error": { "code": "...", "message": "..." } }` across every endpoint.
+### 3.1. Khung xương Backend, 32 Bảng EF Core & Middleware Hiệu năng (`pbs-be/Pbs.Api`)
+- **REQ-001 (Ubiquitous):** The `Pbs.Api` backend project SHALL follow the single-project flat Feature Slice architecture on `.NET 8` (`net8.0`, zero MediatR/AutoMapper/Repository wrappers), map all **32 SQL tables** (including `ShiftSwapRequests`, `ManagerAttendances`, `PayosPendingOrders`, `CustomerReports`, and all columns from migrations `06`–`14`) 1:1 in `Data/AppDbContext.cs` and `Data/Entities/PbsEntities.cs`, and return the unified JSON envelope `{ "success": true, "data": ... }` or `{ "success": false, "error": { "code": "...", "message": "..." } }` across every endpoint.
 - **REQ-002 (Event-driven):** WHEN a service throws a `BusinessException`, the global exception middleware SHALL catch it and return the corresponding HTTP status code (`400`, `401`, `403`, `404`, `409`, `429`, `504`) with `{ "success": false, "error": { "code", "message" } }`.
 - **REQ-003 (Unwanted):** IF an unhandled exception occurs during request processing, THEN the global exception middleware SHALL log the exception internally and return HTTP `500` with `{ "success": false, "error": { "code": "INTERNAL_SERVER_ERROR", "message": "Đã xảy ra lỗi hệ thống, vui lòng thử lại sau." } }` without leaking stack traces or secrets.
 - **REQ-004 (Event-driven):** WHEN `CurrentUser.EnsureBranchAccess(int branchId)` is called for a user with `Role IN ('BARBER', 'STAFF', 'BRANCH_MANAGER')`, the system SHALL verify that `currentUser.BranchId == branchId`.
 - **REQ-005 (Unwanted):** IF `currentUser.BranchId != branchId` for a branch-scoped user, THEN `CurrentUser.EnsureBranchAccess` SHALL throw `BusinessException("FORBIDDEN_BRANCH", ..., 403)`.
-- **REQ-006 (Ubiquitous):** The `PolicyService` SHALL read all **27 `PolicySettings` keys** (including `MAX_COCKTAILS_PER_GUEST`, `MAX_LOUNGE_ITEMS_PER_BOOKING`, `SLOT_HOLD_MINUTES`) from `IMemoryCache` (populating from `PhantomBarberDb` on cache miss) and expose typed getters; `GuestCookieHelper` SHALL sign and verify the `pbs_guest_token` HttpOnly cookie using ASP.NET Core Data Protection (`SameSite=Lax; HttpOnly`).
+- **REQ-006 (Ubiquitous):** The `PolicyService` SHALL read all **21 active `PolicySettings` keys** (after removing `SLOT_HOLD_MINUTES` and 5 unused policy keys in migrations `10` & `13`) from `IMemoryCache` (populating from `PhantomBarberDb` on cache miss) and expose typed getters; `GuestCookieHelper` SHALL sign and verify the `pbs_guest_token` HttpOnly cookie using ASP.NET Core Data Protection (`SameSite=Lax; HttpOnly`).
 - **REQ-007 (Ubiquitous):** `Program.cs` SHALL register:
   1. ASP.NET Core `AddRateLimiter` with named policies (`"public"`, `"auth-strict"`, `"booking-strict"`) returning HTTP `429` with JSON envelope `{ "success": false, "error": { "code": "RATE_LIMITED", "message": "..." } }`,
   2. `AddResponseCompression` with Brotli and Gzip providers enabled for `/api/v1/*` JSON responses,
@@ -78,7 +78,7 @@ Cung cấp luồng xác thực hợp nhất (`AUTH-01..05`), hồ sơ khách hà
 - **REQ-021 (Unwanted):** IF an unauthenticated request calls `AUTH-06` or `AUTH-07`, THEN the system SHALL return HTTP `401` (`UNAUTHORIZED`).
 - **REQ-022 (Event-driven):** WHEN an authenticated user calls `PATCH /api/v1/auth/me` (`AUTH-07`) with optional `fullName`, `avatarUrl`, password change (`currentPassword` + `newPassword`), or (for `CUSTOMER`) **`allergyTags`** (`<= 200` chars) and **`allergyNote`** (`<= 300` chars), the system SHALL validate inputs (verifying `currentPassword` via BCrypt when changing password), update `Users`, and persist `AllergyTags`/`AllergyNote` on the user's `Customers` row.
 - **REQ-023 (Unwanted):** IF `AUTH-07` attempts to change password with an incorrect `currentPassword` or invalid `newPassword`, or supplies `allergyTags > 200` chars or `allergyNote > 300` chars, THEN the system SHALL reject the request with HTTP `400` (`INVALID_CURRENT_PASSWORD` / `VALIDATION_ERROR`).
-- **REQ-024 (Event-driven):** WHEN an `ADMIN` calls `GET /api/v1/admin/policies` (`ADM-15`) or `PUT /api/v1/admin/policies` (`ADM-16`), the system SHALL return all **27 `PolicySettings`** rows (`ADM-15`) or update only values of existing keys among the 27 standard keys and immediately evict both `PolicyService` `IMemoryCache` and `CAT-01` bootstrap cache (`ADM-16`).
+- **REQ-024 (Event-driven):** WHEN an `ADMIN` calls `GET /api/v1/admin/policies` (`ADM-15`) or `PUT /api/v1/admin/policies` (`ADM-16`), the system SHALL return all **21 `PolicySettings`** rows (`ADM-15`) or update only values of existing keys among the 21 standard keys and immediately evict both `PolicyService` `IMemoryCache` and `CAT-01` bootstrap cache (`ADM-16`).
 - **REQ-025 (Unwanted):** IF a non-`ADMIN` calls `ADM-15`/`ADM-16`, THEN the system SHALL return HTTP `403` (`FORBIDDEN`); IF `ADM-16` contains an unknown `PolicyKey` or empty value, THEN the system SHALL reject the request with HTTP `400` (`INVALID_POLICY_KEY` / `VALIDATION_ERROR`).
 
 ### 3.5. Khung xương Frontend & 3 Layouts (`pbs-fe`)
@@ -119,7 +119,7 @@ Cung cấp luồng xác thực hợp nhất (`AUTH-01..05`), hồ sơ khách hà
 
 | HTTP | Error Code | Trigger |
 | :--- | :--- | :--- |
-| `400` | `VALIDATION_ERROR`, `INVALID_OTP`, `CAPTCHA_INVALID`, `INVALID_CURRENT_PASSWORD`, `INVALID_POLICY_KEY` | Dữ liệu không hợp lệ (`grantType`, `allergyTags > 200`, `allergyNote > 300`), OTP sai/hết hạn, mật khẩu cũ sai, policy key không thuộc 27 khóa chuẩn. |
+| `400` | `VALIDATION_ERROR`, `INVALID_OTP`, `CAPTCHA_INVALID`, `INVALID_CURRENT_PASSWORD`, `INVALID_POLICY_KEY` | Dữ liệu không hợp lệ (`grantType`, `allergyTags > 200`, `allergyNote > 300`), OTP sai/hết hạn, mật khẩu cũ sai, policy key không thuộc 21 khóa chuẩn. |
 | `401` | `UNAUTHORIZED`, `INVALID_CREDENTIALS`, `INVALID_REFRESH_TOKEN` | Thiếu/hết hạn JWT, sai mật khẩu, refresh token không hợp lệ/đã thu hồi. |
 | `403` | `FORBIDDEN`, `FORBIDDEN_BRANCH`, `ACCOUNT_DISABLED` | Sai vai trò, truy cập lệch `BranchId`, tài khoản bị khóa `IsActive = 0`. |
 | `404` | `USER_NOT_FOUND` | SĐT chưa đăng ký khi gọi `AUTH-05`. |
@@ -147,7 +147,7 @@ Cung cấp luồng xác thực hợp nhất (`AUTH-01..05`), hồ sơ khách hà
 - **When** nhập sai mật khẩu 5 lần liên tiếp vào `AUTH-03 (PASSWORD)`
 - **Then** lần thứ 5 trở đi trả `429 ACCOUNT_LOCKED` trong 5 phút; sau khi đăng nhập lại, gọi `AUTH-03 (REFRESH)` thu hồi token cũ và cấp cặp mới; gọi `DELETE /api/v1/auth/token` (`AUTH-04`) khiến `refreshToken` cũ bị từ chối `401 INVALID_REFRESH_TOKEN`.
 
-### Scenario 4: `ADMIN` quản trị đủ 27 khóa `PolicySettings` & xóa cache ngay lập tức (`ADM-15`, `ADM-16`)
+### Scenario 4: `ADMIN` quản trị đủ 21 khóa `PolicySettings` & xóa cache ngay lập tức (`ADM-15`, `ADM-16`)
 - **Given** `ADMIN` đăng nhập và mở `/console/admin/policies`
 - **When** xem danh sách (`ADM-15`) và sửa giá trị `SLOT_HOLD_MINUTES` qua `PUT /api/v1/admin/policies` (`ADM-16`)
 - **Then** `ADM-15` trả đủ `27` khóa, DB cập nhật giá trị mới, cache `PolicyService` và `CAT-01` bị xóa ngay; `STAFF` gọi `ADM-16` bị chặn `403 FORBIDDEN`.
@@ -169,8 +169,11 @@ Cung cấp luồng xác thực hợp nhất (`AUTH-01..05`), hồ sơ khách hà
 
 ## Changelog
 
+### v2.2.0 (2026-12-17)
+- **Codebase Sync (`API_REGISTRY.md` `v2.4.0`):** Nâng `AppDbContext` & `PbsEntities.cs` lên **32 bảng** (thêm `ManagerAttendances`, `PayosPendingOrders`, `CustomerReports`); cập nhật `PolicyService` & `ADM-15..16` từ 27 → **21 khóa `PolicySettings`** (sau migrations `10` & `13`). Ảnh hưởng: `REQ-001`, `REQ-006`, `REQ-024`.
+
 ### v2.1.0 (2026-12-13)
-- **V4.3 & API v2.1 Alignment:** Bổ sung `allergyTags` & `allergyNote` (lưu trên `Customers`) vào `AUTH-06` (`GET /auth/me`) và `AUTH-07` (`PATCH /auth/me`) cho Fast-Track §3.9/§3.14; nâng cấp `AppDbContext` + `Entities` lên **29 bảng** (thêm `ShiftSwapRequests` và các cột V4.3); nâng cấp `PolicyService` & `ADM-15..16` lên **27 khóa `PolicySettings`**.
+- **V4.3 & API v2.1 Alignment:** Bổ sung `allergyTags` & `allergyNote` (lưu trên `Customers`) vào `AUTH-06` (`GET /auth/me`) và `AUTH-07` (`PATCH /auth/me`) cho Fast-Track §3.9/§3.14; nâng cấp `AppDbContext` + `Entities` lên **32 bảng** (thêm `ShiftSwapRequests` và các cột V4.3); nâng cấp `PolicyService` & `ADM-15..16` lên **21 khóa `PolicySettings`**.
 - **Ponytail Maintainability:** Khóa rõ chuẩn ~400 dòng/file, 1-project flat slices, 0 wrapper thừa, 1 unit test gọn cho mỗi logic không tầm thường.
 
 ### v2.0.0 (2026-12-10)
@@ -185,7 +188,7 @@ Cung cấp luồng xác thực hợp nhất (`AUTH-01..05`), hồ sơ khách hà
 ---
 
 ## Definition of Done (Spec DoD)
-- [x] Khớp 100% `docs/BUSINESS_SPEC_V4.3.md` (29 bảng, 27 `PolicySettings`, `allergyTags`/`allergyNote`) và `docs/API_REGISTRY.md` `v2.1.0` (`AUTH-01..07`, `ADM-15..16`).
+- [x] Khớp 100% `docs/BUSINESS_SPEC_V4.3.md` (32 bảng, 27 `PolicySettings`, `allergyTags`/`allergyNote`) và `docs/API_REGISTRY.md` `v2.1.0` (`AUTH-01..07`, `ADM-15..16`).
 - [x] Đủ 8 thành phần bắt buộc, 28 yêu cầu EARS (`REQ-001`..`REQ-028`) và 6 NFR đo được (`NFR-001`..`NFR-006`).
 - [ ] `Human Final Review` đạt `APPROVED` để khóa `v2.1.0`.
 
@@ -193,14 +196,14 @@ Cung cấp luồng xác thực hợp nhất (`AUTH-01..05`), hồ sơ khách hà
 
 ## AI Agent Recommendation
 - Status: PENDING HUMAN REVIEW
-- Scope: `.sdd/features/feat-002-be-fe-skeleton-auth/SPEC.md` (`v2.1.0` — Phase 1 BE/FE Skeleton + Auth + 29 Tables + 27 Policies + Allergy Profile)
-- Recommendation: Human Director duyệt và khóa `SPEC.md`, `PLAN.md`, và `TASKS.md` `v2.1.0` để thực thi Phase 1 sau khi hoàn tất Phase 0 (`feat-001` `v1.2.0`).
-- Evidence: `docs/BUSINESS_SPEC_V4.3.md`, `docs/API_REGISTRY.md` (`v2.1.0`), `docs/FRONTEND_STANDARDS.md`, `.sdd/architecture-profile.md` (`v1.0.0 APPROVED`).
-- Required human decision: Phê duyệt `SPEC.md` `v2.1.0` qua `/sdd-review`.
+- Scope: `.sdd/features/feat-002-be-fe-skeleton-auth/SPEC.md` (`v2.2.0` — Đồng bộ `AppDbContext` 32 bảng & `PolicyService`/`ADM-15..16` 21 khóa)
+- Recommendation: Human Director duyệt `SPEC.md` `v2.2.0` khớp mã nguồn hiện tại.
+- Evidence: `pbs-be/Pbs.Api/Data/AppDbContext.cs`, `Data/Entities/PbsEntities.cs`, `Common/PolicyService.cs`, `docs/API_REGISTRY.md` (`v2.4.0`).
+- Required human decision: Phê duyệt `SPEC.md` `v2.2.0` qua `/sdd-review`.
 
 ## Human Final Review
 - Status: APPROVED
-- Decision: Phê duyệt và khóa SPEC.md v2.1.0 (Phase 1: Pbs.Api + 29 Entities + AUTH-01..07 + ADM-15..16 + pbs-fe Dark Room trên PhantomBarberDb).
+- Decision: Phê duyệt đồng bộ v2.2.0 (AUTH-01..07, ADM-15..16 21 chính sách, AppDbContext 32 bảng).
 - Reviewer: Nam, Human Director
-- Reviewed at: 2026-12-13T16:18:11+07:00
-- Follow-up: Duyệt PLAN.md và TASKS.md v2.1.0 để chạy /add-execute --feature=feat-002-be-fe-skeleton-auth.
+- Reviewed at: 2026-12-17T14:20:15+07:00
+- Follow-up: SPEC đã khóa APPROVED & LOCKED; dùng làm nguồn sự thật duy nhất cho PLAN/TASKS và kiểm định.

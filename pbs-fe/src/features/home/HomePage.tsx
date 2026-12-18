@@ -53,7 +53,11 @@ export function HomePage() {
   return (
     <>
       <section className={styles.hero}>
-        <img src="/images/hero-barbershop.jpg" alt="Không gian Phantom Barber" className={styles.heroBg} />
+        <img
+          src="https://img1.wsimg.com/isteam/ip/05b9d739-addb-4350-9ab8-df49d1c41360/blob-23f92d0.png/:/cr=t:0%25,l:0%25,w:100%25,h:100%25/rs=w:600,cg:true"
+          alt="Không gian Phantom Barber"
+          className={styles.heroBg}
+        />
         <div className={styles.heroScrim} />
         <div className={styles.heroBody}>
           <p className={styles.eyebrow}>EST. SAIGON · VICTORIAN BARBERSHOP &amp; LOUNGE</p>

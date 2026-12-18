@@ -1,21 +1,23 @@
 # CONTEXT.md — `feat-007-rosters-leaves-blog` (Phase 6: Weekly Rosters, Leaves with Capacity Guard, 2-Step Blog & Notifications)
 
+> **SRS / SDS / API Registry Alignment (2026-12-18):** SRS `BF-09..10`, `UC-40..46`, `SCR-29..34, 46..48` · SDS Zone E (`Shifts`, `WeeklyRosters`, `RosterRequirements`, `ShiftRegistrations`, `WorkSchedules`, `ManagerAttendances`, `ShiftSwapRequests`, `LeaveRequests`) & Zone F (`BlogPosts`, `Notifications`) · `API_REGISTRY.md` `v2.4.0`: `HR-01..11`, `CNT-01..04`, `CNT-06..07`.
+
 > **Feature Slug:** `feat-007-rosters-leaves-blog`
 > **Phase Reference:** Phase 6 — `docs/IMPLEMENTATION_PLAN.md`
 > **Architecture Profile:** `.sdd/architecture-profile.md` (`v1.0.0` — `APPROVED` on `2026-12-09T00:33:13+07:00`)
-> **API Scope:** `HR-02..10` (reusing existing `HR-01`), `CNT-01..04`, `CNT-06..08` (`docs/API_REGISTRY.md`)
-> **Status:** `APPROVED`
-> **Created At:** 2026-12-09
+> **API Scope:** `HR-01..11`, `CNT-01..04`, `CNT-06..07` (`docs/API_REGISTRY.md` `v2.4.0`)
+> **Status:** `DRAFT (PENDING HUMAN REVIEW)`
+> **Updated At:** 2026-12-17
 
 ---
 
 ## 1. Architecture Profile Preflight
 
-- **Governance & Constraints reviewed:** `CONSTITUTION.md`, `AGENTS.md`, `.sdd/architecture-profile.md` (`v1.0.0 APPROVED`), `.sdd/constraints/{global,business,safety}.md`, `docs/BUSINESS_SPEC_V4.2.md` (§2.2, §4.1, §7, §8), `docs/API_REGISTRY.md` (`HR-01..10`, `CNT-01..04`, `CNT-06..08`), `docs/FRONTEND_STANDARDS.md` (§6.3).
+- **Governance & Constraints reviewed:** `CONSTITUTION.md`, `AGENTS.md`, `.sdd/architecture-profile.md` (`v1.0.0 APPROVED`), `.sdd/constraints/{global,business,safety}.md`, `docs/BUSINESS_SPEC_V4.3.md` (§2.2, §4.1, §7, §8), `docs/API_REGISTRY.md` (`HR-01..10`, `CNT-01..04`, `CNT-06..08`), `docs/FRONTEND_STANDARDS.md` (§6.3).
 - **Approved bindings applied:**
   - Backend: `.NET 8 LTS` (`net8.0`), single-project Modular Monolith Feature Slice (`pbs-be/Pbs.Api`), EF Core (`Microsoft.EntityFrameworkCore.SqlServer`), `CurrentUser`, `xUnit` (`pbs-be/Pbs.Tests`).
   - Frontend: React 19 + TypeScript + Vite (`pbs-fe`), pure CSS Modules ("The Dark Room"), TanStack Query, Axios, `ponytail` (~400 lines/file).
-  - Database: Existing `HalloBarberDb` (28 tables; `Shifts`, `WeeklyRosters`, `RosterRequirements`, `ShiftRegistrations`, `WorkSchedules`, `LeaveRequests`, `BlogPosts`, `Notifications`, `Bookings`, `Barbers`, `BranchClosures`). Zero new tables or columns.
+  - Database: Existing `PhantomBarberDb` (**32 tables**, including `ShiftSwapRequests` with nullable `FromScheduleId`/`ToScheduleId`, `WorkSchedules.AttendedAt`/`AttendedByUserId` from migration `07`, and `ManagerAttendances` from migration `08`).
 
 ---
 
@@ -43,8 +45,11 @@
   - `CNT-01..03` (`BARBER`/`STAFF`/`ADMIN`): list/create/edit posts (`DRAFT` or `PENDING` for review; `ADMIN` may publish directly or approve via `CNT-04`; `BARBER`/`STAFF` can edit own `DRAFT`/`REJECTED` posts and resubmit).
   - `CNT-04` (`ADMIN`): approve (`PUBLISHED`, sets `PublishedAt = NOW`) or reject (`REJECTED`, mandatory `RejectReason`), sending `Notifications` to author.
   - `CNT-06..08` (`Auth`): list own notifications + `unreadCount`, mark one read, mark all read.
+- **Attendance (`HR-09..11`, added `v2.2.0`):**
+  - `HR-09` (`BM` only): marks attendance (`AttendedAt`, `AttendedByUserId`) on today's `WorkSchedules` in own branch (`ADMIN` read-only); attended shift blocks shift swap (`SHIFT_ATTENDED`).
+  - `HR-10..11`: `BM` self-marks daily attendance in `ManagerAttendances`; `ADMIN` views all.
 - **Frontend (`pbs-fe`):**
-  - Strictly separate the 3 screen pairs per §2.2: `/console/my-shifts` vs `/console/rosters`, `/console/my-leaves` vs `/console/leaves`, `/console/blog/write` vs `/console/blog/approval`, plus `/console/notifications`.
+  - 3 screen pairs (`/console/my-shifts` vs `/console/rosters`, `/console/my-leaves` vs `/console/leaves`, `/console/blog/write` vs `/console/blog/approval`), `/console/attendance` (`AttendancePage.tsx`), and `/console/notifications`.
 
 ---
 
@@ -60,7 +65,7 @@
 
 ## 4. Open Questions & Transparent Assumptions
 
-1. **Leave `WITHDRAWN` Status:** Verified in `01_schema_v4_2.sql` `LeaveRequests.Status` CHECK constraint (`PENDING`, `APPROVED`, `REJECTED`, `WITHDRAWN`).
+1. **Leave `WITHDRAWN` Status:** Verified in `01_schema_v4_3.sql` `LeaveRequests.Status` CHECK constraint (`PENDING`, `APPROVED`, `REJECTED`, `WITHDRAWN`).
 2. **Slug Generation (`CNT-02`):** Auto-generate URL-safe kebab-case slug from Vietnamese title (stripping diacritics + appending short suffix if duplicate) when client omits `slug`.
 3. **Roster Publish Warning (`HR-05`):** If any active branch `BARBER`/`STAFF` has fewer assigned shifts than `MinShiftsPerStaff` and `confirmUnderMin == false`, return `409 ROSTER_UNDER_MIN_SHIFTS` with the list of under-assigned staff names so `BM`/`ADMIN` can review or pass `confirmUnderMin = true` to publish.
 
@@ -68,16 +73,14 @@
 
 ## AI Agent Recommendation
 - Status: PENDING HUMAN REVIEW
-- Scope: `.sdd/features/feat-007-rosters-leaves-blog/CONTEXT.md` (SDD Phase 0 for Phase 6 — Rosters, Leaves, Blog & Notifications)
-- Recommendation: Approve `CONTEXT.md` and the 3 assumptions in Section 4 to unlock `/sdd-spec --feature=feat-007-rosters-leaves-blog`.
-- Evidence: `docs/BUSINESS_SPEC_V4.2.md` (§2.2, §7, §8), `docs/API_REGISTRY.md` (`HR-01..10`, `CNT-01..04`, `CNT-06..08`), `docs/FRONTEND_STANDARDS.md` (§6.3).
-- Risks and assumptions: `HR-01` already exists in `AdminTeamController.cs`, so Phase 6 adds `HR-02..10` cleanly without route conflict.
-- Alternatives considered: None.
-- Required human decision: Confirm the 3 assumptions and approve `CONTEXT.md` to proceed to `SPEC.md`.
+- Scope: `.sdd/features/feat-007-rosters-leaves-blog/CONTEXT.md` (Synced 2026-12-17: `HR-01..11` incl. attendance & `ManagerAttendances`, `CNT-01..04`, `CNT-06..07`)
+- Recommendation: Human Director approve synced `CONTEXT.md`.
+- Evidence: `pbs-be/Pbs.Api/Features/Rosters/`, `pbs-fe/src/features/attendance/AttendancePage.tsx`, `pbs-be/sql/07_attendance_simple.sql`, `08_manager_attendance.sql`, `11_shift_swap_nullable_schedules.sql`, `docs/API_REGISTRY.md` (`v2.4.0`).
+- Required human decision: Approve `CONTEXT.md` via `/sdd-review`.
 
 ## Human Final Review
 - Status: APPROVED
-- Decision: Approved CONTEXT.md and authorized Phase 6 SDD + execution ("có").
+- Decision: Phê duyệt đồng bộ v2.2.0 (HR-01..11 điểm danh & ManagerAttendances, CNT-01..04, CNT-06..07).
 - Reviewer: Nam, Human Director
-- Reviewed at: 2026-12-09T14:10:57+07:00
-- Follow-up: Generate SPEC.md, PLAN.md, TASKS.md and execute Phase 6.
+- Reviewed at: 2026-12-17T14:20:15+07:00
+- Follow-up: Duyệt đồng bộ SPEC.md, PLAN.md và TASKS.md của feature.

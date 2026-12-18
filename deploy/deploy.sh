@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Fast build & deploy script for Hallo Barber PBS (<60s target)
+# Fast build & deploy script for Phantom Barber PBS (<60s target)
 # Usage:
 #   EC2_HOST="ubuntu@<ec2-ip>" SSH_KEY="~/.ssh/pbs.pem" ./deploy/deploy.sh
 

@@ -3,6 +3,7 @@ import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { X } from 'lucide-react';
 import { checkPayosOrderStatus, createPayment } from '../../api/payments.api';
 import { getErrorMessage } from '../../api/client';
+import { PayosQrPreview } from '../../components/PayosQrPreview';
 import type { ConsoleBookingCard } from '../../types/reception';
 import type { CreatePaymentResponse } from '../../types/payments';
 import styles from '../reception/ReceptionPage.module.css';
@@ -127,16 +128,14 @@ export function CollectBookingModal({ booking, onClose, onCompleted }: CollectBo
           </>
         ) : (
           <>
-            <div className={styles.loungeBox}>
-              <p><strong>Mã đơn PayOS:</strong> <code>{payosPending.payosOrderCode}</code></p>
-              <p><strong>Số tiền:</strong> {formatVnd(payosPending.amount)}</p>
-              {payosPending.checkoutUrl && (
-                <p>
-                  <a href={payosPending.checkoutUrl} target="_blank" rel="noreferrer">Mở trang thanh toán PayOS</a>
-                </p>
-              )}
-              <p className={styles.meta}>Mã VietQR: <code>{payosPending.qrCode?.slice(0, 48)}...</code></p>
-            </div>
+            {payosPending.payosOrderCode && (
+              <PayosQrPreview
+                orderCode={payosPending.payosOrderCode}
+                amount={payosPending.amount}
+                qrCode={payosPending.qrCode}
+                checkoutUrl={payosPending.checkoutUrl}
+              />
+            )}
             {err && <p className={styles.errorText}>{err}</p>}
             <div className={styles.modalFooter}>
               <button type="button" className="btn btnSm" onClick={() => setPayosPending(null)}>Quay lại</button>

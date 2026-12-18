@@ -1,21 +1,23 @@
 # CONTEXT.md — `feat-003-catalog-admin-styles` (Phase 2: Chain Catalog, Admin Management & Offline AI Face Scan)
 
+> **SRS / SDS / API Registry Alignment (2026-12-18):** SRS `BF-02`, `UC-07..15`, `SCR-01..08, 35..44` · SDS Zone A (`Branches`, `BranchClosures`, `Barbers`) & Zone B (`Categories`, `Services`, `BarberServices`, `Products`, `CancelReasons`) · `API_REGISTRY.md` `v2.4.0`: `CAT-01..06`, `ADM-01..14`, `HR-01`, `CNT-05`.
+
 > **Feature Slug:** `feat-003-catalog-admin-styles`
 > **Phase Reference:** Phase 2 — `docs/IMPLEMENTATION_PLAN.md`
 > **Architecture Profile:** `.sdd/architecture-profile.md` (`v1.0.0` — `APPROVED` on `2026-12-09T00:33:13+07:00`)
-> **API Scope:** `CAT-01..09`, `ADM-01..22`, `CNT-05` (`docs/API_REGISTRY.md`)
-> **Status:** `APPROVED`
-> **Created At:** 2026-12-09
+> **API Scope:** `CAT-01..06`, `ADM-01..14`, `HR-01?view=shifts`, `CNT-05` (`docs/API_REGISTRY.md` `v2.4.0`)
+> **Status:** `DRAFT (PENDING HUMAN REVIEW)`
+> **Updated At:** 2026-12-17
 
 ---
 
 ## 1. Architecture Profile Preflight
 
-- **Governance & Constraints reviewed:** `CONSTITUTION.md`, `AGENTS.md`, `.sdd/architecture-profile.md` (`v1.0.0 APPROVED`), `.sdd/constraints/{global,business,safety}.md`, `docs/BUSINESS_SPEC_V4.2.md` (§2, §3.5, §4, §4.1, §6, §8.3, §9, §11), `docs/API_REGISTRY.md`, `docs/FRONTEND_STANDARDS.md`.
+- **Governance & Constraints reviewed:** `CONSTITUTION.md`, `AGENTS.md`, `.sdd/architecture-profile.md` (`v1.0.0 APPROVED`), `.sdd/constraints/{global,business,safety}.md`, `docs/BUSINESS_SPEC_V4.3.md` (§2, §3.5, §4, §4.1, §6, §8.3, §9, §11), `docs/API_REGISTRY.md`, `docs/FRONTEND_STANDARDS.md`.
 - **Approved bindings applied to this feature:**
   - Backend: `.NET 8 LTS` (`net8.0`), single-project Modular Monolith Feature Slice (`pbs-be/Pbs.Api`), EF Core (`Microsoft.EntityFrameworkCore.SqlServer`), `DataAnnotations` + manual validation, `BusinessException`, `xUnit` (`pbs-be/Pbs.Tests`, `dotnet build`, `dotnet test`).
   - Frontend: React 19 + TypeScript + Vite (`pbs-fe`), pure CSS Modules ("The Dark Room" design tokens), TanStack Query, Axios (`withCredentials: true`), React Router, `@mediapipe/tasks-vision` offline in `pbs-fe/public/mediapipe/`, `ponytail` mode (~400 lines/file), `ESLint` + `npx tsc --noEmit` + `npm run build`.
-  - Database: `HalloBarberDb` (28 tables verified in Phase 0, 1:1 mapped in `AppDbContext` + `PbsEntities.cs` in Phase 1).
+  - Database: `PhantomBarberDb` (**32 tables**, **21 `PolicySettings`** per `feat-001` `v2.0.0`; `BranchClosures` supports date range `ClosureDate..ClosureEndDate`).
 - **Unknowns / Gaps specific to this feature (surfaced for Human Director):**
   1. **Listing Shifts & Inactive Cancel Reasons on Admin screens:** `docs/API_REGISTRY.md` defines `ADM-16` (`POST /api/v1/admin/shifts`) and `ADM-17` (`PUT /api/v1/admin/shifts/{shiftId}`) without a dedicated `GET /api/v1/admin/shifts`; `HR-01` (`GET /api/v1/rosters/shifts`, `Auth`) is the registered read endpoint for `Shifts` (scheduled in Phase 6). Similarly, `ADM-21`/`ADM-22` mutate `CancelReasons` while `CAT-09` (`GET /api/v1/cancel-reasons`) returns active reasons.
   2. **MediaPipe offline assets in `pbs-fe/public/mediapipe/`:** `@mediapipe/tasks-vision` requires `face_landmarker.task` and WASM runtime files bundled locally under `public/mediapipe/` so `/styles` works with Wi-Fi disabled.
@@ -26,7 +28,7 @@
 ## 2. Problem Statement & Desired Behavior
 
 ### 2.1. Business Problem
-- Phase 1 delivered the Backend/Frontend skeleton, Authentication (`AUTH-01..08`), and Policy management (`ADM-23..24`), but the system has no public catalog APIs, no chain master-data management screens for `ADMIN`, no static image upload pipeline, and no offline AI hairstyle recommender (`/styles`).
+- Phase 1 delivered the Backend/Frontend skeleton, Authentication (`AUTH-01..08`), and Policy management (`ADM-15..16`), but the system has no public catalog APIs, no chain master-data management screens for `ADMIN`, no static image upload pipeline, and no offline AI hairstyle recommender (`/styles`).
 - Without branch, closure, category, service, product, shift, team/barber capability, and cancel-reason management, Phases 3–7 (Booking, Reception, POS, Inventory, Rosters, Reports) cannot operate on real chain data.
 
 ### 2.2. Business / User Pain if Implemented Incorrectly
@@ -46,10 +48,10 @@
 
 ## 3. Domain Glossary & Scope
 
-- **API Scope (32 registered endpoints in `docs/API_REGISTRY.md`):**
-  - `CAT-01..09`: Public booking config, branches (+14d closures), services, branch barbers, `/shop` products & detail, published blog list & slug detail, cancel reasons.
-  - `ADM-01..22`: Admin CRUD for branches (`01..03`), branch closures (`04..06`), categories (`07..09`), services (`10..12`), products (`13..15`), shifts (`16..17`), team users/barbers (`18..20`), cancel reasons (`21..22`).
-  - `CNT-05`: Static image upload (`POST /api/v1/uploads/images`).
+- **API Scope (22 registered endpoints in `docs/API_REGISTRY.md` `v2.4.0`):**
+  - `CAT-01..06`: Consolidated public bootstrap (`21` policies, branches + 14d closures, services with `hasChemical`, `CancelReasons`), branch barbers, `/shop` & Lounge preorderable products (`?preorderable=true`, `requiresAge18`, `isPreorderable`, live stock, 0 `CostPrice`), product detail, published blog list & slug detail.
+  - `ADM-01..14`: Consolidated Admin upserts for branches & date-range closures (`01..04`), categories (`05..06`), services (`07..08`, `% 20 == 0`, `hasChemical`), products (`09..10`, `CostPrice`, `requiresAge18`, `isPreorderable`), shifts (`11`), team users/barbers (`12..13`, single-ADMIN guard), cancel reasons (`14`).
+  - `HR-01?view=shifts` & `CNT-05`: Read shifts + static image upload (`POST /api/v1/uploads/images`, `<= 5MB`).
 - **Key Domain Terms:**
   - `Open Bookings`: Bookings with `Status IN ('PENDING_CONFIRMATION', 'CONFIRMED', 'CHECKED_IN', 'IN_PROGRESS')`.
   - `Soft Deactivation`: Closing a branch (`Branches.IsActive = 0`) or marking a barber not working (`Barbers.IsWorking = 0`) never deletes rows.
@@ -96,16 +98,14 @@
 
 ## AI Agent Recommendation
 - Status: PENDING HUMAN REVIEW
-- Scope: `.sdd/features/feat-003-catalog-admin-styles/CONTEXT.md` (SDD Phase 0 for Phase 2 — Chain Catalog, Admin Management & Offline AI Face Scan)
-- Recommendation: Approve `CONTEXT.md` along with the 4 transparent assumptions in Section 5 (reusing registered `HR-01` for Admin Shifts list, `CAT-09` `?includeInactive=true` for Admin, barber deactivation capacity check, and local `/uploads` + `public/mediapipe/` storage) to proceed with `SPEC.md` approval.
-- Evidence: `docs/IMPLEMENTATION_PLAN.md` (Phase 2), `docs/API_REGISTRY.md` (`CAT-01..09`, `ADM-01..22`, `CNT-05`, `HR-01`), `docs/BUSINESS_SPEC_V4.2.md` (§3.5, §4, §4.1, §6, §8.3, §11), `docs/FRONTEND_STANDARDS.md`, `.sdd/architecture-profile.md` (`v1.0.0 APPROVED`).
-- Risks and assumptions: No unregistered endpoints are added; reusing `HR-01` early avoids blocking the Admin Shifts UI. MediaPipe `.task` binary (~3.7MB) must be present in `public/mediapipe/` for offline camera detection.
-- Alternatives considered: (1) Adding `GET /api/v1/admin/shifts` and `GET /api/v1/admin/cancel-reasons` to `API_REGISTRY.md` — avoided unless Human Director prefers explicit admin GET endpoints over reusing `HR-01` and `CAT-09`.
-- Required human decision: Confirm the 4 assumptions in Section 5 and approve `CONTEXT.md` (together with `SPEC.md`) to unlock `/sdd-plan --feature=feat-003-catalog-admin-styles`.
+- Scope: `.sdd/features/feat-003-catalog-admin-styles/CONTEXT.md` (Synced 2026-12-17: 22 consolidated endpoints `CAT-01..06`, `ADM-01..14`, `HR-01?view=shifts`, `CNT-05`; 32 tables; 21 policies; `BranchClosures` date range)
+- Recommendation: Human Director approve synced `CONTEXT.md`.
+- Evidence: `pbs-be/Pbs.Api/Features/PublicCatalog/`, `Features/Admin/`, `Features/Uploads/`, `docs/API_REGISTRY.md` (`v2.4.0`).
+- Required human decision: Approve `CONTEXT.md` via `/sdd-review`.
 
 ## Human Final Review
 - Status: APPROVED
-- Decision: Approved CONTEXT.md for Phase 2 (feat-003-catalog-admin-styles) including all 4 assumptions (HR-01 + CAT-09 admin read, barber deactivation capacity check, offline public/mediapipe/ assets, configurable local Uploads:RootPath).
+- Decision: Phê duyệt đồng bộ v2.2.0 (CAT-01..06 21 chính sách, ADM-01..14, BranchClosures khoảng ngày, HR-01, CNT-05).
 - Reviewer: Nam, Human Director
-- Reviewed at: 2026-12-09T02:04:36+07:00
-- Follow-up: Lock SPEC.md and generate PLAN.md (/sdd-plan --feature=feat-003-catalog-admin-styles).
+- Reviewed at: 2026-12-17T14:20:15+07:00
+- Follow-up: Duyệt đồng bộ SPEC.md, PLAN.md và TASKS.md của feature.

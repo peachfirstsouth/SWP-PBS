@@ -1,12 +1,12 @@
-# SPEC.md — `feat-007-rosters-leaves-blog` (Phase 6: Weekly Rosters, Cross-Shift Swaps, Leaves with Capacity Guard, 2-Step Blog & Notifications)
+# SPEC.md — `feat-007-rosters-leaves-blog` (Phase 6: Weekly Rosters, Cross-Shift Swaps, Attendance, Leaves with Capacity Guard, 2-Step Blog & Notifications)
 
 > **Feature Slug:** `feat-007-rosters-leaves-blog`
-> **Version:** `2.1.2` (SemVer — Patch: guard pending shift swaps on leave approval `LEAVE_SWAP_PENDING` & detach finished swap FKs)
-> **Status:** `APPROVED & LOCKED`
-> **Spec Depth:** `Formal` (All 8 mandatory sections + State Diagrams + Migration — Risk High × Complexity High: capacity-guarded barber leave approval, transactional roster publishing driving `SlotCalculator` `WorkSchedules`, 3-step cross-shift swap (`ShiftSwapRequests`), 2-step editorial blog workflow with public cache eviction, and notification center)
+> **Version:** `2.2.0` (SemVer — Minor Feature Expansion: added `HR-09..11` staff & manager attendance, `SHIFT_ATTENDED` swap guard, `AttendancePage.tsx`)
+> **Status:** `DRAFT`
+> **Spec Depth:** `Formal` (All 8 mandatory sections + State Diagrams — `HR-01..11`, `CNT-01..04`, `CNT-06..07` [17 REST endpoints], shift attendance & `ManagerAttendances`, 3-step shift swap, capacity-guarded leaves, 2-step blog + cache eviction, notifications)
 > **Architecture Profile:** `.sdd/architecture-profile.md` (`v1.0.0` — `APPROVED`)
-> **Context Reference:** `.sdd/features/feat-007-rosters-leaves-blog/CONTEXT.md`
-> **Single Source of Truth:** `docs/BUSINESS_SPEC_V4.3.md` (§2.2, §4.1, §7, §8, §9), `docs/API_REGISTRY.md` (`v2.1.0` — `HR-01..08`, `CNT-01..04`, `CNT-06..07`), `docs/FRONTEND_STANDARDS.md` (§6.3)
+> **Context Reference:** `.sdd/features/feat-007-rosters-leaves-blog/CONTEXT.md` (`DRAFT — PENDING HUMAN REVIEW`)
+> **Single Source of Truth:** `docs/BUSINESS_SPEC_V4.3.md`, `docs/API_REGISTRY.md` (`v2.4.0` — `HR-01..11`, `CNT-01..04`, `CNT-06..07`), `pbs-be/sql/07_attendance_simple.sql`, `08_manager_attendance.sql`, `11_shift_swap_nullable_schedules.sql`
 
 ---
 
@@ -89,6 +89,9 @@ stateDiagram-v2
     3. **No assigned `BarberId` bookings:** For `BARBER` swaps, neither user has any open booking (`PENDING_CONFIRMATION`/`CONFIRMED`/`CHECKED_IN`/`IN_PROGRESS`) with `BarberId == userId` falling inside the shift time window being given away (`409 SWAP_BARBER_HAS_ASSIGNED_BOOKINGS`).
     - If all guards pass: swap `UserId` across both `WorkSchedules` rows atomically, set `ShiftSwapRequests.Status = 'APPROVED'`, `ReviewedByUserId`, `ReviewedAt = NOW`, and insert `Notifications` for both `RequesterUserId` and `TargetUserId`.
 
+- **REQ-017 (Event-driven — `HR-09` Shift Attendance):** WHEN `BRANCH_MANAGER` calls `PATCH /api/v1/hr/attendance/{scheduleId}` (`HR-09`) with `{ present: true | false }`, the system SHALL verify the `WorkSchedules` row belongs to `currentUser.BranchId` and `WorkDate == TODAY`, then set `AttendedAt = NOW`, `AttendedByUserId = currentUser.UserId` (or clear both when `present == false`). `ADMIN` is read-only (`403` on write). `HR-01?view=schedules` SHALL include `attendedAt` and `attendedByName`. Attended shifts (`AttendedAt != NULL`) SHALL be blocked from shift swaps (`409 SHIFT_ATTENDED`).
+- **REQ-018 (Event-driven — `HR-10..11` Manager Attendance):** WHEN `BM` or `ADMIN` calls `GET /api/v1/hr/attendance/managers?date=&branchId=` (`HR-10`), return `ManagerAttendances` rows (forcing `BM` to own branch). WHEN `BM` calls `PATCH /api/v1/hr/attendance/managers` (`HR-11`) with `{ present: true | false }`, upsert or delete today's `ManagerAttendances` row for `currentUser.UserId` (`ADMIN` read-only, no `userId` parameter accepted).
+
 ### 3.2. Leave Requests & Capacity Guard (`HR-04`..`HR-06`)
 - **REQ-006 (Event-driven — `HR-04` List Leaves):** WHEN `BARBER`, `STAFF`, `BM`, or `ADMIN` calls `GET /api/v1/hr/leaves` (`HR-04`), the system SHALL return own requests for `BARBER`/`STAFF`, branch requests for `BM`, and all/filtered requests for `ADMIN` (`AsNoTracking()`).
 - **REQ-007 (Event-driven — `HR-05` Create Leave):** WHEN `BARBER` or `STAFF` calls `POST /api/v1/hr/leaves` (`HR-05`) with `startDate`, `endDate`, and mandatory `reason`, the system SHALL verify `StartDate >= TODAY` (`400 VALIDATION_ERROR`), `StartDate <= EndDate`, and zero overlapping `PENDING`/`APPROVED` `LeaveRequests` for that `UserId` (`409 LEAVE_DATE_OVERLAP`), insert `LeaveRequests (Status = 'PENDING')`, and return the created request.
@@ -135,8 +138,11 @@ Uses existing `Shifts`, `WeeklyRosters`, `RosterRequirements`, `ShiftRegistratio
 | `HR-04` | `GET` | `/api/v1/hr/leaves` | `BARBER`, `STAFF`, `BM`, `ADMIN` | List leave requests (role-scoped). |
 | `HR-05` | `POST` | `/api/v1/hr/leaves` | `BARBER`, `STAFF` | Submit leave request (overlap guard). |
 | `HR-06` | `PATCH` | `/api/v1/hr/leaves/{leaveId}` | `BARBER`, `STAFF`, `BM`, `ADMIN` | `action: WITHDRAW \| REVIEW` (capacity guard). |
-| `HR-07` | `POST` | `/api/v1/hr/shift-swaps` | `BARBER`, `STAFF` | Create 3-step cross-shift swap (`PENDING_PEER`, same branch & role). |
+| `HR-07` | `POST` | `/api/v1/hr/shift-swaps` | `BARBER`, `STAFF` | Create 3-step cross-shift swap (`PENDING_PEER`, same branch & role; blocked if `SHIFT_ATTENDED`). |
 | `HR-08` | `PATCH` | `/api/v1/hr/shift-swaps/{swapId}` | `BARBER`, `STAFF`, `BM`, `ADMIN` | `action: PEER_ACCEPT \| PEER_REJECT \| CANCEL \| MANAGER_APPROVE \| MANAGER_REJECT`. |
+| `HR-09` | `PATCH` | `/api/v1/hr/attendance/{scheduleId}` | `BM` | Mark/unmark attendance on today's `WorkSchedules` in own branch (`ADMIN` read-only). |
+| `HR-10` | `GET` | `/api/v1/hr/attendance/managers` | `BM`, `ADMIN` | Read daily `ManagerAttendances` status. |
+| `HR-11` | `PATCH` | `/api/v1/hr/attendance/managers` | `BM` | `BM` self-marks daily attendance (`{ present: true \| false }`). |
 | `CNT-01` | `GET` | `/api/v1/blog/manage` | `BARBER`, `STAFF`, `ADMIN` | Manage blog list. |
 | `CNT-02` | `POST` | `/api/v1/blog/manage` | `BARBER`, `STAFF`, `ADMIN` | Create blog (`DRAFT` / `PENDING`). |
 | `CNT-03` | `PATCH` | `/api/v1/blog/manage/{postId}` | `BARBER`, `STAFF`, `ADMIN` | `action: UPDATE \| REVIEW` (evicts `CAT-05..06` cache). |
@@ -186,6 +192,9 @@ Uses existing `Shifts`, `WeeklyRosters`, `RosterRequirements`, `ShiftRegistratio
 
 ## Changelog
 
+### v2.2.0 (2026-12-17)
+- **Attendance Expansion (`API_REGISTRY.md` `v2.2.0`–`v2.4.0`):** Added `HR-09` (BM marks today's `WorkSchedules` attendance; `SHIFT_ATTENDED` blocks swaps; `HR-01?view=schedules` exposes `attendedAt`/`attendedByName`), `HR-10` & `HR-11` (`ManagerAttendances` daily self-attendance for `BM`, read-only for `ADMIN`), and FE `AttendancePage.tsx` (`/console/attendance`). Total Phase 6 scope: **17 REST endpoints** (`HR-01..11`, `CNT-01..04`, `CNT-06..07`).
+
 ### v2.1.0 (2026-12-13)
 - **V4.3 Cross-Shift Swap Expansion (`HR-01?view=swaps`, `HR-07`, `HR-08`):**
   - Extended `HR-01` with `?view=swaps` (`BARBER`/`STAFF` see own/target; `BM`/`ADMIN` see branch/chain).
@@ -202,15 +211,14 @@ Uses existing `Shifts`, `WeeklyRosters`, `RosterRequirements`, `ShiftRegistratio
 
 ## AI Agent Recommendation
 - Status: PENDING HUMAN REVIEW
-- Scope: `.sdd/features/feat-007-rosters-leaves-blog/SPEC.md` (`v2.1.0`, `DRAFT`)
-- Recommendation: Review and approve `SPEC.md` `v2.1.0` alongside `PLAN.md` `v2.1.0` and `TASKS.md` `v2.1.0`.
-- Evidence: `docs/API_REGISTRY.md` (`v2.1.0` — `HR-01..08`, `CNT-01..04`, `CNT-06..07`), `docs/BUSINESS_SPEC_V4.3.md` (§7, §9), `docs/FRONTEND_STANDARDS.md` (§6.3).
-- Risks and assumptions: `ShiftSwapRequests` table is provisioned by Phase 0 (`feat-001` v2.1.0); atomic swap avoids `UNIQUE (UserId, WorkDate, ShiftId)` conflict inside 1 DB Transaction.
-- Required human decision: Approve `SPEC.md` (`v2.1.0`), `PLAN.md` (`v2.1.0`), and `TASKS.md` (`v2.1.0`) via `/sdd-review`.
+- Scope: `.sdd/features/feat-007-rosters-leaves-blog/SPEC.md` (`v2.2.0` — Added `HR-09..11` attendance, `SHIFT_ATTENDED` guard, `AttendancePage.tsx`)
+- Recommendation: Human Director approve and lock `SPEC.md` `v2.2.0`.
+- Evidence: `pbs-be/Pbs.Api/Features/Rosters/`, `pbs-fe/src/features/attendance/AttendancePage.tsx`, `pbs-be/sql/07_attendance_simple.sql`, `08_manager_attendance.sql`, `docs/API_REGISTRY.md` (`v2.4.0`).
+- Required human decision: Approve `SPEC.md` `v2.2.0` via `/sdd-review`.
 
 ## Human Final Review
 - Status: APPROVED
-- Decision: Phê duyệt và khóa SPEC.md v2.1.0 (Phase 6: HR-01..08, CNT-01..04, CNT-06..07, 3-step Shift Swap, Capacity-Guarded Leaves, 2-Step Blog + Cache Eviction, Notifications).
+- Decision: Phê duyệt đồng bộ v2.2.0 (HR-01..11 điểm danh & ManagerAttendances, CNT-01..04, CNT-06..07).
 - Reviewer: Nam, Human Director
-- Reviewed at: 2026-12-13T21:41:14+07:00
-- Follow-up: Thực thi TASK-001..TASK-005 theo PLAN.md và TASKS.md v2.1.0.
+- Reviewed at: 2026-12-17T14:20:15+07:00
+- Follow-up: SPEC đã khóa APPROVED & LOCKED; dùng làm nguồn sự thật duy nhất cho PLAN/TASKS và kiểm định.

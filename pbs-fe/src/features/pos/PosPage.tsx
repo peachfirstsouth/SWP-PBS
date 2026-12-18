@@ -6,6 +6,7 @@ import { checkPayosOrderStatus, createPayment } from '../../api/payments.api';
 import { getErrorMessage } from '../../api/client';
 import type { CreatePaymentResponse } from '../../types/payments';
 import { Pagination } from '../../components/Pagination';
+import { PayosQrPreview } from '../../components/PayosQrPreview';
 import styles from './PosPage.module.css';
 
 const POS_PAGE_SIZE = 8;
@@ -229,7 +230,15 @@ export function PosPage() {
               </div>
             ) : (
               <div className={styles.payosBox}>
-                <span><strong>PayOS #{payosPending.payosOrderCode}</strong> — {formatVnd(payosPending.amount)}</span>
+                {payosPending.payosOrderCode && (
+                  <PayosQrPreview
+                    orderCode={payosPending.payosOrderCode}
+                    amount={payosPending.amount}
+                    qrCode={payosPending.qrCode}
+                    checkoutUrl={payosPending.checkoutUrl}
+                    compact
+                  />
+                )}
                 <div className={styles.payActions}>
                   <button type="button" className="btn btnCta btnSm" disabled={pollMut.isPending} onClick={() => pollMut.mutate(payosPending.payosOrderCode!)}>
                     Kiểm tra PayOS

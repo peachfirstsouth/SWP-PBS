@@ -1,0 +1,59 @@
+.wrap {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  padding: 12px;
+  border: 1px solid var(--line, #3b3129);
+  background: var(--surface, #1d1713);
+  text-align: center;
+}
+
+.badge {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--ink, #ece2cd);
+}
+
+.qrFrame {
+  background: #ffffff;
+  padding: 10px;
+  border: 2px solid #ece2cd;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.qrSvg {
+  display: block;
+  width: 168px;
+  height: 168px;
+}
+
+.qrSvgCompact {
+  display: block;
+  width: 132px;
+  height: 132px;
+}
+
+.info {
+  font-size: 12px;
+  color: var(--ink-muted, #b9ab96);
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.amount {
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--ink, #ece2cd);
+}
+
+.link {
+  font-size: 12px;
+  color: var(--cta-text, #ece2cd);
+  text-decoration: underline;
+}

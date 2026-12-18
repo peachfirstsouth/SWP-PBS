@@ -2,7 +2,7 @@
 
 > **Phiên bản:** `v2.4.0` (2026-12-17: thêm **`REC-08`, `ADM-19`, `ADM-20`** — Staff/BM báo cáo khách vi phạm, Admin duyệt/từ chối — nên có **`73` REST Endpoints**; bảng mới `CustomerReports`, loại vi phạm `STAFF_REPORT`; khóa chính sách còn 21. Trước đó `v2.3.0` (2026-12-15: **bỏ `BOOK-06`** — khóa tạm slot — nên còn **`70` REST Endpoints**; bỏ tham số `excludeHoldToken` ở `BOOK-01` và `holdToken` ở `BOOK-02`; khóa chính sách còn 26. Trước đó `v2.2.0`: đồng bộ theo mã nguồn 2026-12-15: thêm `HR-09`, `HR-10`, `HR-11` — điểm danh; `BOOK-02` cho `STAFF` đặt hộ qua tổng đài; trước đó `v2.1.0` nâng cấp từ `v2.0.0` cho đặc tả **V4.3**: **`71` REST Endpoints + `1` SignalR Hub**, giữ nguyên 10 module + 4 chuẩn hiệu năng & bảo vệ tải; chỉ thêm 4 endpoint `BOOK-06`, `REC-07`, `HR-07`, `HR-08` và mở rộng payload/action trên các endpoint sẵn có).
 > **QUY TẮC BẮT BUỘC CHO AI AGENT & LẬP TRÌNH VIÊN:**
-> 1. Tài liệu này là **danh sách trắng (Whitelist) duy nhất** cho toàn bộ API của dự án Hallo Barber (`pbs-be` & `pbs-fe`).
+> 1. Tài liệu này là **danh sách trắng (Whitelist) duy nhất** cho toàn bộ API của dự án Phantom Barber (`pbs-be` & `pbs-fe`).
 > 2. **TUYỆT ĐỐI KHÔNG tự sinh thêm endpoint, đổi đường dẫn URL hoặc đổi HTTP Method** khi nhận prompt làm tính năng.
 > 3. Trên Backend (`pbs-be`), mỗi Controller Action bắt buộc ghi comment `// API_ID: <Mã>` ngay trên hàm.
 > 4. Trên Frontend (`pbs-fe`), mỗi hàm trong `src/api/*.api.ts` bắt buộc ghi comment `// API_ID: <Mã>` ngay trên hàm.

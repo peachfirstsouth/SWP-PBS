@@ -1,4 +1,4 @@
-# Hướng dẫn SDD + ADD — Hallo Barber (PBS)
+# Hướng dẫn SDD + ADD — Phantom Barber (PBS)
 
 Tài liệu này tóm tắt quy trình Spec-Driven Development (SDD) và Agent-Driven Development (ADD) áp dụng cho dự án `C:\Nam\PBS`.
 
@@ -20,7 +20,7 @@ Tài liệu này tóm tắt quy trình Spec-Driven Development (SDD) và Agent-D
 - Human Director ghi quyết định bằng `/sdd-review` (hoặc `/sdd-rfc --approve=<rfc-number>` nếu sửa `CONSTITUTION.md`).
 - Nếu artifact thay đổi sau khi đã `APPROVED`, review cũ mất hiệu lực và quay về `PENDING`.
 
-## 3. Đồng bộ với 4 tài liệu gốc Hallo Barber
+## 3. Đồng bộ với 4 tài liệu gốc Phantom Barber
 
 Mọi `SPEC.md` và `PLAN.md` phải tham chiếu trực tiếp:
 - `docs/BUSINESS_SPEC_V4.2.md` (luật nghiệp vụ, 28 bảng, 24 policy keys)

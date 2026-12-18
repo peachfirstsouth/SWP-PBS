@@ -1,21 +1,23 @@
 # CONTEXT.md — `feat-006-payments-pos-inventory` (Phase 5: Payments, Physical Vouchers, POS & Branch Inventory)
 
+> **SRS / SDS / API Registry Alignment (2026-12-18):** SRS `BF-07..08`, `UC-33..39`, `SCR-24..28`, `EXT-01..02` · SDS Zone D (`Orders`, `OrderItems`, `Payments`, `PayosPendingOrders`, `BranchInventories`, `InventoryTransactions`) · `API_REGISTRY.md` `v2.4.0`: `PAY-01..04`, `INV-01..03`.
+
 > **Feature Slug:** `feat-006-payments-pos-inventory`
 > **Phase Reference:** Phase 5 — `docs/IMPLEMENTATION_PLAN.md`
 > **Architecture Profile:** `.sdd/architecture-profile.md` (`v1.0.0` — `APPROVED` on `2026-12-09T00:33:13+07:00`)
-> **API Scope:** `PAY-01..05`, `POS-01..04`, `INV-01..05` (`docs/API_REGISTRY.md`)
-> **Status:** `APPROVED`
-> **Created At:** 2026-12-09
+> **API Scope:** `PAY-01..04`, `INV-01..03` (`docs/API_REGISTRY.md` `v2.4.0`)
+> **Status:** `DRAFT (PENDING HUMAN REVIEW)`
+> **Updated At:** 2026-12-17
 
 ---
 
 ## 1. Architecture Profile Preflight
 
-- **Governance & Constraints reviewed:** `CONSTITUTION.md`, `AGENTS.md`, `.sdd/architecture-profile.md` (`v1.0.0 APPROVED`), `.sdd/constraints/{global,business,safety}.md`, `docs/BUSINESS_SPEC_V4.2.md` (§5.1–§5.3, §6.1–§6.2, §9, §10, §11), `docs/API_REGISTRY.md` (`PAY-01..05`, `POS-01..04`, `INV-01..05`), `docs/FRONTEND_STANDARDS.md` (§6.3, §7).
+- **Governance & Constraints reviewed:** `CONSTITUTION.md`, `AGENTS.md`, `.sdd/architecture-profile.md` (`v1.0.0 APPROVED`), `.sdd/constraints/{global,business,safety}.md`, `docs/BUSINESS_SPEC_V4.3.md` (§5.1–§5.3, §6.1–§6.2, §9, §10, §11), `docs/API_REGISTRY.md` (`PAY-01..05`, `POS-01..04`, `INV-01..05`), `docs/FRONTEND_STANDARDS.md` (§6.3, §7).
 - **Approved bindings applied:**
-  - Backend: `.NET 8 LTS` (`net8.0`), single-project Modular Monolith Feature Slice (`pbs-be/Pbs.Api`), EF Core (`Microsoft.EntityFrameworkCore.SqlServer`), `IMemoryCache` (15-min TTL pending POS PayOS carts), `IReceptionNotifier` (SignalR update on booking completion), `PolicyService` (24 cached keys), `xUnit` (`pbs-be/Pbs.Tests`).
+  - Backend: `.NET 8 LTS` (`net8.0`), single-project Modular Monolith Feature Slice (`pbs-be/Pbs.Api`), EF Core (`Microsoft.EntityFrameworkCore.SqlServer`), DB table `PayosPendingOrders` (replaces `IMemoryCache` for pending PayOS checkouts so state survives API restarts), `IReceptionNotifier`, `PolicyService` (21 cached keys), `xUnit` (`Phase5PaymentTests.cs`, `Phase5SqlConcurrencyTests.cs`).
   - Frontend: React 19 + TypeScript + Vite (`pbs-fe`), pure CSS Modules ("The Dark Room"), TanStack Query, Axios (`withCredentials: true`), `ponytail` (~400 lines/file).
-  - Database: Existing `HalloBarberDb` (28 tables; `Bookings`, `BookingServices`, `Customers`, `Orders`, `OrderItems`, `Payments`, `Products`, `BranchInventories`, `InventoryTransactions`, `Branches`, `PolicySettings`). Zero new tables or columns.
+  - Database: `PhantomBarberDb` (**32 tables**, including `PayosPendingOrders` from migration `12` and `Payments.Amount >= 0` from migration `11`).
 
 ---
 
@@ -52,7 +54,7 @@
 
 ## 3. Domain Glossary & Scope
 
-- **API Scope (14 registered endpoints in `docs/API_REGISTRY.md`):** `PAY-01..05` (5), `POS-01..04` (4), `INV-01..05` (5).
+- **API Scope (7 registered endpoints in `docs/API_REGISTRY.md` `v2.4.0`):** `PAY-01..04` (4 — unified `Features/Payments`), `INV-01..03` (3 — `Features/Inventory`).
 - **Key Terms:**
   - `Exclusive Arc` on `Payments`: `(BookingId IS NOT NULL AND OrderId IS NULL) OR (BookingId IS NULL AND OrderId IS NOT NULL)` with denormalized `BranchId NOT NULL`.
   - `Commission Snapshot`: `FLOOR((Subtotal - DiscountAmount) * BARBER_COMMISSION_PERCENT / 100)`, immutable once `COMPLETED`; POS products earn `0` commission.
@@ -92,16 +94,14 @@
 
 ## AI Agent Recommendation
 - Status: PENDING HUMAN REVIEW
-- Scope: `.sdd/features/feat-006-payments-pos-inventory/CONTEXT.md` (SDD Phase 0 for Phase 5 — Payments, Physical Vouchers, POS & Branch Inventory)
-- Recommendation: Approve `CONTEXT.md` and the 4 transparent assumptions in Section 5 to unlock `/sdd-spec --feature=feat-006-payments-pos-inventory`.
-- Evidence: `docs/BUSINESS_SPEC_V4.2.md` (§5.1–§5.3, §6.1–§6.2, §9, §10, §11), `docs/API_REGISTRY.md` (`PAY-01..05`, `POS-01..04`, `INV-01..05`), `docs/FRONTEND_STANDARDS.md` (§6.3, §7), `.sdd/architecture-profile.md` (`v1.0.0 APPROVED`).
-- Risks and assumptions: PayOS dev fallback preserves real HMAC-SHA256 verification in `PAY-03` so webhook security and idempotency are fully testable locally and in `Phase5Tests.cs`.
-- Alternatives considered: Skipping signature verification in Development — rejected because it weakens test coverage of the core PayOS security requirement (§11.2).
-- Required human decision: Confirm the 4 assumptions in Section 5 and approve `CONTEXT.md` so we can draft `SPEC.md` (`v1.0.0`).
+- Scope: `.sdd/features/feat-006-payments-pos-inventory/CONTEXT.md` (Synced 2026-12-17: `PAY-01..04`, `INV-01..03`, `PayosPendingOrders` DB table, `Payments.Amount >= 0`, `INV-02` `lossSummary`/`pendingTransfers`, `INV-03` duplicate/transfer guards)
+- Recommendation: Human Director approve synced `CONTEXT.md`.
+- Evidence: `pbs-be/Pbs.Api/Features/Payments/`, `Features/Inventory/`, `pbs-be/sql/11_payments_allow_zero_amount.sql`, `12_payos_pending_orders.sql`, `docs/API_REGISTRY.md` (`v2.4.0`).
+- Required human decision: Approve `CONTEXT.md` via `/sdd-review`.
 
 ## Human Final Review
 - Status: APPROVED
-- Decision: Approved CONTEXT.md for Phase 5 (feat-006-payments-pos-inventory) including all 4 assumptions (PayOS dev fallback with real HMAC-SHA256 verification, IMemoryCache orderCode mapping, BranchClosures guard on POS, transactional stock check).
+- Decision: Phê duyệt đồng bộ v2.2.0 (PAY-01..04, PayosPendingOrders DB, thu tiền mặt 0₫, INV-01..03 lossSummary/pendingTransfers).
 - Reviewer: Nam, Human Director
-- Reviewed at: 2026-12-09T13:56:31+07:00
-- Follow-up: Generate SPEC.md (/sdd-spec --feature=feat-006-payments-pos-inventory).
+- Reviewed at: 2026-12-17T14:20:15+07:00
+- Follow-up: Duyệt đồng bộ SPEC.md, PLAN.md và TASKS.md của feature.

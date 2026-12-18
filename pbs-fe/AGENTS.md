@@ -2,7 +2,7 @@
 
 Tài liệu áp dụng riêng cho thư mục `pbs-fe/`. Kế thừa luật gốc tại `../AGENTS.md`, bám sát hệ thống thiết kế tại `./DESIGN.md` và đối chiếu 1:1 với:
 - `../docs/BUSINESS_SPEC_V4.3.md` (V4.3).
-- `../docs/API_REGISTRY.md` (**`v2.1.0` — 68 REST Endpoints + 1 SignalR Hub `HUB-01`**).
+- `../docs/API_REGISTRY.md` (**`v2.4.0` — 73 REST Endpoints + 1 SignalR Hub `HUB-01`**).
 - `../docs/FRONTEND_STANDARDS.md`.
 
 ---

@@ -1,18 +1,18 @@
 # SPEC.md — `feat-003-catalog-admin-styles` (Phase 2: Chain Catalog, Admin Management & Offline AI Face Scan — API v2.1 / V4.3)
 
 > **Feature Slug:** `feat-003-catalog-admin-styles`
-> **Version:** `2.1.1` (SemVer — Patch: enforce single-`ADMIN` guard on `ADM-13` & `Barbers` FK insert ordering)
-> **Status:** `APPROVED & LOCKED`
-> **Spec Depth:** `Detailed` (All 8 mandatory sections — Risk High × Complexity High: 22 consolidated v2.1 APIs, `IMemoryCache` + HTTP `Cache-Control` with automatic eviction on Admin mutations, V4.3 `hasChemical` on `Services`, V4.3 `preorderable=true` + `requiresAge18` + `isPreorderable` on `Products`, RBAC & self-protection invariants, open-booking & shift-capacity deactivation guards, multi-table transactional upserts, file upload validation, and 100% offline Decree 13/2023 MediaPipe Face Landmarker)
+> **Version:** `2.2.0` (SemVer — Minor Sync: `CAT-01` 21 `PolicySettings` after migrations `10` & `13`, 32-table schema)
+> **Status:** `DRAFT`
+> **Spec Depth:** `Detailed` (All 8 mandatory sections — 22 consolidated APIs, `IMemoryCache` + HTTP `Cache-Control` with automatic eviction, `hasChemical`, `preorderable=true` + `requiresAge18`/`isPreorderable`, `BranchClosures` date range, single-`ADMIN` guard, file upload validation, 100% offline `/styles`)
 > **Architecture Profile:** `.sdd/architecture-profile.md` (`v1.0.0` — `APPROVED` on `2026-12-09T00:33:13+07:00`)
-> **Context Reference:** `.sdd/features/feat-003-catalog-admin-styles/CONTEXT.md` (`APPROVED`)
-> **Single Source of Truth:** `docs/BUSINESS_SPEC_V4.3.md` (§2, §3.5, §3.8, §3.9, §4, §4.1, §6, §8.3, §9, §10, §11), `docs/API_REGISTRY.md` (`v2.1.0` — `CAT-01..06`, `ADM-01..14`, `HR-01` shifts view, `CNT-05`), `docs/FRONTEND_STANDARDS.md`, `docs/IMPLEMENTATION_PLAN.md` (Phase 2)
+> **Context Reference:** `.sdd/features/feat-003-catalog-admin-styles/CONTEXT.md` (`DRAFT — PENDING HUMAN REVIEW`)
+> **Single Source of Truth:** `docs/BUSINESS_SPEC_V4.3.md`, `docs/API_REGISTRY.md` (`v2.4.0` — `CAT-01..06`, `ADM-01..14`, `HR-01` shifts view, `CNT-05`), `docs/FRONTEND_STANDARDS.md`
 
 ---
 
 ## Confirmed Assumptions (Carried & Updated for API v2.1 / V4.3)
 
-1. **Consolidated Public Bootstrap (`CAT-01`):** `GET /api/v1/public/bootstrap` returns 27 `PolicySettings` booking/lounge config keys (`MAX_COCKTAILS_PER_GUEST`, `MAX_LOUNGE_ITEMS_PER_BOOKING`, `SLOT_HOLD_MINUTES` included), active branches + 14-day `BranchClosures`, active categories + services (with `hasChemical`), and `CancelReasons` in a single cached payload (`IMemoryCache` + `Cache-Control`). When called by an authenticated `ADMIN` with `?includeInactiveCancelReasons=true`, `cancelReasons` includes inactive rows.
+1. **Consolidated Public Bootstrap (`CAT-01`):** `GET /api/v1/public/bootstrap` returns the **21 active `PolicySettings`** keys (`MAX_COCKTAILS_PER_GUEST`, `MAX_LOUNGE_ITEMS_PER_BOOKING` included; `SLOT_HOLD_MINUTES` and 5 unused keys removed in migrations `10` & `13`), active branches + 14-day `BranchClosures`, active categories + services (with `hasChemical`), and `CancelReasons` in a single cached payload (`IMemoryCache` + `Cache-Control`). When called by an authenticated `ADMIN` with `?includeInactiveCancelReasons=true`, `cancelReasons` includes inactive rows.
 2. **Lounge Pre-Order Filter (`CAT-03`):** `GET /api/v1/public/products` supports `?preorderable=true` (used by `/book` Lounge menu) to return only active products with `IsPreorderable = 1` and live `StockQuantity > 0` (at `branchId` when specified, or at least one active branch), returning `requiresAge18` and `isPreorderable` while strictly omitting `CostPrice`.
 3. **Admin Shifts Read (`HR-01`):** Admin Shifts UI reads the shift list from `GET /api/v1/hr/rosters?view=shifts` (`HR-01`, `Auth`), and creates/updates shifts via `PUT /api/v1/admin/shifts` (`ADM-11`).
 4. **Barber Capacity Check on `ADM-13` (`IsWorking = 0` / Branch Transfer):** Check `Bookings` with `Status IN ('PENDING_CONFIRMATION','CONFIRMED','CHECKED_IN','IN_PROGRESS')` for (a) `BarberId == userId`, and (b) for every upcoming `WorkSchedules` row (`WorkDate >= TODAY`), verify `remainingActiveBarbersInShift >= maxConcurrentOpenBookingsInShift` on the 20-minute grid.
@@ -48,7 +48,7 @@ Establishes chain master data (including V4.3 chemical-safety and Lounge 18+ pre
 
 ### 3.1. Public Catalog & Caching (`CAT-01..06`)
 - **REQ-001 (Event-driven):** WHEN a client calls `GET /api/v1/public/bootstrap` (`CAT-01`), the system SHALL return a single consolidated payload containing:
-  - `bookingConfig` read from `PolicyService` (covering the 27-key V4.3 policy set including `SLOT_BASE_UNIT_MINUTES`, `MIN_BOOKING_LEAD_MINS`, `MAX_ADVANCE_BOOKING_DAYS`, `MAX_GROUP_SIZE`, `GUEST_MAX_DURATION_MINUTES`, `FREE_CANCEL_MINUTES`, `MAX_COCKTAILS_PER_GUEST`, `MAX_LOUNGE_ITEMS_PER_BOOKING`, `SLOT_HOLD_MINUTES`),
+  - `bookingConfig` read from `PolicyService` (covering the **21 active `PolicySettings`** keys including `SLOT_BASE_UNIT_MINUTES`, `MIN_BOOKING_LEAD_MINS`, `MAX_ADVANCE_BOOKING_DAYS`, `MAX_GROUP_SIZE`, `FREE_CANCEL_MINUTES`, `MAX_COCKTAILS_PER_GUEST`, `MAX_LOUNGE_ITEMS_PER_BOOKING`),
   - `branches` (all active branches `IsActive = 1` with `OpenTime`, `CloseTime`, and upcoming `BranchClosures` including chain-wide `BranchId IS NULL` within `[TODAY, TODAY + 14]`),
   - `categories` & `services` (active `SERVICE` categories ordered by `DisplayOrder` with active `Services` where `DurationMinutes % 20 == 0`, including **`hasChemical`**),
   - `cancelReasons` (active `CancelReasons` with `ApplicableTo` and `HasViolation`; including inactive rows only when caller is `ADMIN` and `?includeInactiveCancelReasons=true`).
@@ -116,7 +116,7 @@ Establishes chain master data (including V4.3 chemical-safety and Lounge 18+ pre
 
 ## 5. Data & API Contract Summary (API v2.1.0)
 
-- **Database Tables Used (29-Table V4.3 Schema — 0 New Tables):** `Branches`, `BranchClosures`, `Users`, `Barbers`, `Categories`, `Services` (`HasChemical`), `BarberServices`, `Products` (`RequiresAge18`, `IsPreorderable`), `BranchInventories`, `Shifts`, `WorkSchedules`, `Bookings` (guard queries), `CancelReasons`, `BlogPosts`, `PolicySettings` (27 keys).
+- **Database Tables Used (32-Table Schema — 0 New Tables):** `Branches`, `BranchClosures` (`ClosureDate..ClosureEndDate`), `Users`, `Barbers`, `Categories`, `Services` (`HasChemical`), `BarberServices`, `Products` (`RequiresAge18`, `IsPreorderable`), `BranchInventories`, `Shifts`, `WorkSchedules`, `Bookings` (guard queries), `CancelReasons`, `BlogPosts`, `PolicySettings` (**21 keys**).
 - **Registered Endpoints (22):**
   - Public Catalog (`6`): `CAT-01` `GET /api/v1/public/bootstrap` (kèm `hasChemical` & 27 policy keys), `CAT-02` `GET /api/v1/public/branches/{branchId}/barbers`, `CAT-03` `GET /api/v1/public/products` (hỗ trợ `?preorderable=true`, trả `requiresAge18`/`isPreorderable`), `CAT-04` `GET /api/v1/public/products/{productId}`, `CAT-05` `GET /api/v1/public/posts`, `CAT-06` `GET /api/v1/public/posts/{slug}`.
   - Chain Admin (`14`): `ADM-01..04` (Branches & Closures), `ADM-05..06` (Categories), `ADM-07..08` (Services kèm `hasChemical`), `ADM-09..10` (Products kèm `CostPrice`, `requiresAge18`, `isPreorderable`), `ADM-11` (Shifts), `ADM-12..13` (Users/Barbers), `ADM-14` (CancelReasons).
@@ -166,6 +166,9 @@ Establishes chain master data (including V4.3 chemical-safety and Lounge 18+ pre
 
 ## Changelog
 
+### v2.2.0 (2026-12-17)
+- **Codebase Sync (`API_REGISTRY.md` `v2.4.0`):** Cập nhật `CAT-01` bootstrap từ 27 → **21 `PolicySettings`** (bỏ `SLOT_HOLD_MINUTES` và `GUEST_MAX_DURATION_MINUTES` theo migrations `10` & `13`); đồng bộ schema 32 bảng & `BranchClosures` khoảng ngày (`REQ-001`, `REQ-012`).
+
 ### v2.1.0 (2026-12-13)
 - **V4.3 & API v2.1 Alignment:** Bổ sung `hasChemical` cho `Services` trên `CAT-01` & `ADM-07..08`; bổ sung lọc `?preorderable=true` (kèm `StockQuantity > 0`) và các trường `requiresAge18`, `isPreorderable` cho `Products` trên `CAT-03..04` & `ADM-09..10`; cập nhật `CAT-01` đọc đủ 27 `PolicySettings`.
 - **Ponytail Maintainability:** Khóa rõ chuẩn ~400 dòng/file, minimal components, direct typed API calls, 0 wrapper thừa, 1 test gọn cho mỗi logic không tầm thường.
@@ -187,14 +190,14 @@ Establishes chain master data (including V4.3 chemical-safety and Lounge 18+ pre
 
 ## AI Agent Recommendation
 - Status: PENDING HUMAN REVIEW
-- Scope: `.sdd/features/feat-003-catalog-admin-styles/SPEC.md` (`v2.1.0` — Phase 2 Catalog, Admin & Offline AI `/styles` V4.3)
-- Recommendation: Human Director duyệt và khóa `SPEC.md`, `PLAN.md`, và `TASKS.md` `v2.1.0` để thực thi Phase 2 sau khi hoàn tất Phase 1 (`feat-002` `v2.1.0`).
-- Evidence: `docs/API_REGISTRY.md` (`v2.1.0`), `docs/BUSINESS_SPEC_V4.3.md`, `docs/FRONTEND_STANDARDS.md`.
-- Required human decision: Phê duyệt `SPEC.md` `v2.1.0` qua `/sdd-review`.
+- Scope: `.sdd/features/feat-003-catalog-admin-styles/SPEC.md` (`v2.2.0` — Synced `CAT-01` 21 policies, 32-table schema)
+- Recommendation: Human Director approve and lock `SPEC.md` `v2.2.0`.
+- Evidence: `pbs-be/Pbs.Api/Features/PublicCatalog/`, `Features/Admin/`, `docs/API_REGISTRY.md` (`v2.4.0`).
+- Required human decision: Approve `SPEC.md` `v2.2.0` via `/sdd-review`.
 
 ## Human Final Review
 - Status: APPROVED
-- Decision: Phê duyệt và khóa SPEC.md v2.1.0 (Phase 2: CNT-05, CAT-01..06, ADM-01..14, HR-01, Storefront, /styles offline MediaPipe, Admin Console).
+- Decision: Phê duyệt đồng bộ v2.2.0 (CAT-01..06 21 chính sách, ADM-01..14, BranchClosures khoảng ngày, HR-01, CNT-05).
 - Reviewer: Nam, Human Director
-- Reviewed at: 2026-12-13T16:18:11+07:00
-- Follow-up: Duyệt PLAN.md và TASKS.md v2.1.0 để chạy /add-execute --feature=feat-003-catalog-admin-styles.
+- Reviewed at: 2026-12-17T14:20:15+07:00
+- Follow-up: SPEC đã khóa APPROVED & LOCKED; dùng làm nguồn sự thật duy nhất cho PLAN/TASKS và kiểm định.

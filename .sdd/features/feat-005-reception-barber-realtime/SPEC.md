@@ -1,12 +1,12 @@
-# SPEC.md — `feat-005-reception-barber-realtime` (Phase 4: Reception Board, Lounge Queue, Chemical Alert, Early Pull-Up, Branch Ops, SignalR & Violations — API v2.1)
+# SPEC.md — `feat-005-reception-barber-realtime` (Phase 4: Reception Board, Lounge Queue, Chemical Alert, Early Pull-Up, Branch Ops, SignalR, Violations & Customer Reports — API v2.4)
 
 > **Feature Slug:** `feat-005-reception-barber-realtime`
-> **Version:** `2.1.1` (SemVer — Patch: enforce same-day guard on `CHECK_IN`/`START` and block future-date `NO_SHOW` in `REC-05`)
-> **Status:** `APPROVED & LOCKED`
-> **Spec Depth:** `Formal` (All 8 mandatory sections + State Diagram — Risk High × Complexity High: unified transactional state-machine `REC-05` with 12 discriminated actions + per-action RBAC, `REC-07` branch ops `PAUSE_WALKIN`/`SAVE_HANDOVER`/`ACK_HANDOVER`, role-based `REC-01` board/barber schedule with Lounge Prep Queue, Chemical Safety Alert, and human-in-the-loop Early Pull-Up suggestions, SignalR `HUB-01`, 60s `MinuteCronWorker`, `BarberNote` 24h lock, and `ADM-17..18` violations)
+> **Version:** `2.2.0` (SemVer — Minor Feature Expansion: merged `plans/261217-staff-report-customer-violation/` — `REC-08`, `ADM-19..20`, `pendingConflicts[]`, UPPER_SNAKE_CASE violation codes)
+> **Status:** `DRAFT`
+> **Spec Depth:** `Formal` (All 8 mandatory sections + State Diagram — `REC-01..08`, `ADM-17..20`, `HUB-01`, 12-action `REC-05`, `REC-07` "Ghi chú ca", `REC-08` Staff/BM customer violation report, `ADM-19..20` Admin review workflow, `MinuteCronWorker`, `BarberNote` 24h lock)
 > **Architecture Profile:** `.sdd/architecture-profile.md` (`v1.0.0` — `APPROVED` on `2026-12-09T00:33:13+07:00`)
-> **Context Reference:** `.sdd/features/feat-005-reception-barber-realtime/CONTEXT.md` (`APPROVED`)
-> **Single Source of Truth:** `docs/BUSINESS_SPEC_V4.3.md` (29 tables, 27 `PolicySettings`, §3.2–§3.12, §4.1, §10, §11), `docs/API_REGISTRY.md` (`v2.1.0` — `REC-01..07`, `HUB-01`, `ADM-17..18`), `docs/FRONTEND_STANDARDS.md` (§5, §6.3, §7), `docs/IMPLEMENTATION_PLAN.md` (Phase 4)
+> **Context Reference:** `.sdd/features/feat-005-reception-barber-realtime/CONTEXT.md` (`DRAFT — PENDING HUMAN REVIEW`)
+> **Single Source of Truth:** `docs/BUSINESS_SPEC_V4.3.md`, `docs/API_REGISTRY.md` (`v2.4.0` — `REC-01..08`, `HUB-01`, `ADM-17..20`), `plans/261217-staff-report-customer-violation/plan.md`
 
 ---
 
@@ -64,7 +64,9 @@ stateDiagram-v2
     2. **`chemicalSafetyAlert` (§3.9):** boolean flag `true` whenever a booking includes any service with `Services.HasChemical == true` AND customer has non-empty `AllergyTags` or `AllergyNote`, accompanied by `allergyTags` and `allergyNote`.
     3. **`earlyPullUpSuggestions[]` (§3.10):** for each currently free working barber, suggest the highest-priority `CHECKED_IN` booking whose services match `BarberServices` (prioritizing bookings explicitly requesting that barber, then longest `CheckedInAt` wait). Pure read-only suggestion — **NEVER auto-mutates booking status**.
     4. **`walkInPaused` (§3.11):** boolean `Branches.WalkInPausedDate == Today`.
-    5. **`handoverNote` (§3.12):** today's `Branches.HandoverNote` (`HandoverDate == Today`) with `handoverByName`, `handoverAckByName`, `isAcknowledged`.
+    5. **`handoverNote` (§3.12 — UI "Ghi chú ca"):** today's `Branches.HandoverNote` (`HandoverDate == Today`) with `handoverByName`, `handoverAckByName`, `isAcknowledged` (UI renders ACK button only for users other than the note author).
+    6. **`pendingConflicts[]` (read-only conflict preview):** for each `PENDING_CONFIRMATION` booking, returns `locked[]` (overlapping hard-locked bookings on same barber), `pendingOthers[]` (overlapping pending bookings), and `freeBarbers[]` (qualified free barbers) to assist reception reassignment.
+    7. **Traffic-light customer indicators:** `isRegularCustomer`, `activeViolations90d`, `lastViolationType`.
   - **WHERE `Role == 'BARBER'`** (`?fromDate=YYYY-MM-DD&toDate=YYYY-MM-DD`, defaulting to today): return only bookings assigned to `currentBarberId` ordered by `StartAt ASC` with `BarberNote`, customer regular/new badge, and **`chemicalSafetyAlert` + `allergyTags`/`allergyNote`**.
 - **REQ-002 (Event-driven — `REC-02`, `REC-06`):** WHEN `STAFF`, `BM`, or `ADMIN` calls `GET /api/v1/console/bookings` (`REC-02`) or `GET /api/v1/console/customers?q=...` (`REC-06`), enforce branch scope and return paginated bookings or customer profiles including `isRegularCustomer`, `blockedUntilAt`, active violation count, **`allergyTags`, `allergyNote`**, recent bookings, and latest `BarberNote`.
 - **REQ-003 (Event-driven — `REC-03`):** WHEN `BARBER`, `STAFF`, `BM`, or `ADMIN` calls `GET /api/v1/console/bookings/{bookingId}` (`REC-03`), enforce branch access (and for `BARBER`, require `Booking.BarberId == currentBarberId`) and return `ConsoleBookingDetail` including `barberNote`, `canEditBarberNote`, `customerBarberNoteHistory[]` (`3–5` most recent `COMPLETED` bookings chain-wide where `BarberNote IS NOT NULL`), **`preOrder`**, and **`chemicalSafetyAlert` / `allergyTags` / `allergyNote`**.
@@ -88,8 +90,8 @@ stateDiagram-v2
   7. **`MARK_LOUNGE_SERVED`** (`STAFF`): verify booking has attached `Orders` with `Status == 'PREORDER_PENDING'` (and booking `Status IN ('CHECKED_IN', 'IN_PROGRESS')`); set `Orders.Status = 'LOUNGE_SERVED'`; broadcast `ReceptionBoardChanged`.
   8. **`UPDATE_PREORDER`** (`STAFF`): verify booking (`Status IN ('CONFIRMED', 'CHECKED_IN', 'IN_PROGRESS')`) has attached `Orders` with `Status IN ('PREORDER_PENDING', 'LOUNGE_SERVED')`; accept updated `items[{ productId, quantity }]` (only reducing/removing existing items or removing out-of-stock items before payment); if resulting items list is empty, set `Orders.Status = 'CANCELLED'`, else update `OrderItems` and recalculate `Orders.Subtotal`/`FinalAmount` (0 stock deduction until payment); broadcast `ReceptionBoardChanged`.
   9. **`RESCHEDULE_BY_SHOP`** (`STAFF`, `ADMIN`): `PENDING_CONFIRMATION`/`CONFIRMED`, mandatory `rescheduleReason`, exempt from 120m & 2x caps (`409 CAPACITY_WARNING` unless `forceCapacityOverride == true`), `0` violations, preserve attached `preOrder`.
-  10. **`NO_SHOW`** (`STAFF`, `ADMIN`): `CONFIRMED -> NO_SHOW` (requires `StartAt.Date <= TODAY` else `409 NOSHOW_FUTURE_DATE`), insert `Violations('NoShow')` + 90d/2-violation 30d lockout, **auto-cancel attached `Orders` pre-order (`Status = 'CANCELLED'`, 0 stock deduct)**, return suggested `CHECKED_IN` walk-in candidates.
-  11. **`CANCEL_BY_SHOP`** (`STAFF`, `ADMIN`): `CONFIRMED`/`CHECKED_IN`/`IN_PROGRESS -> CANCELLED`, mandatory `cancelReasonId`, `CommissionAmount = 0`, apply `CancelReasons.HasViolation` if from `CONFIRMED`, **auto-cancel attached `Orders` pre-order (`Status = 'CANCELLED'`, 0 stock deduct)**.
+  10. **`NO_SHOW`** (`STAFF`, `ADMIN`): `CONFIRMED -> NO_SHOW` (requires `StartAt.Date <= TODAY` else `409 NOSHOW_FUTURE_DATE`), insert `Violations(ViolationType = 'NO_SHOW')` (UPPER_SNAKE_CASE matching `CK_Violations_Type`, **no automatic lockout**), **auto-cancel attached `Orders` pre-order (`Status = 'CANCELLED'`, 0 stock deduct)**, return suggested `CHECKED_IN` walk-in candidates.
+  11. **`CANCEL_BY_SHOP`** (`STAFF`, `ADMIN`): `CONFIRMED`/`CHECKED_IN`/`IN_PROGRESS -> CANCELLED`, mandatory `cancelReasonId`, `CommissionAmount = 0`, apply `CancelReasons.HasViolation` (recording `LATE_CANCEL` in UPPER_SNAKE_CASE, no auto-lockout), **auto-cancel attached `Orders` pre-order (`Status = 'CANCELLED'`, 0 stock deduct)**.
   12. **`UPDATE_NOTE`** (`BARBER` assigned to booking): `barberNote.Length <= 500`, only while `IN_PROGRESS` or `<= 24h` after `CompletedAt`.
 - **REQ-010 (Unwanted):** IF `REC-05` receives unknown `action`, unauthorized role for that `action`, invalid transition, missing mandatory field, `barberNote > 500`, `UPDATE_NOTE > 24h`, `MARK_LOUNGE_SERVED`/`UPDATE_PREORDER` without eligible `preOrder`, THEN roll back and return HTTP `400` (`VALIDATION_ERROR` / `BARBER_REQUIRED_FOR_START` / `BARBER_SKILL_MISMATCH` / `RESCHEDULE_REASON_REQUIRED` / `CANCEL_REASON_REQUIRED`), `403` (`FORBIDDEN` / `BRANCH_ACCESS_DENIED`), `404` (`BOOKING_NOT_FOUND` / `PREORDER_NOT_FOUND`), or `409` (`INVALID_BOOKING_STATUS` / `SLOT_UNAVAILABLE` / `BARBER_BUSY` / `CHECKIN_WRONG_DATE` / `START_WRONG_DATE` / `NOSHOW_FUTURE_DATE` / `CHECKIN_TOO_EARLY` / `CAPACITY_WARNING` / `BARBER_NOTE_LOCKED`).
 
@@ -97,11 +99,16 @@ stateDiagram-v2
 - **REQ-011 (Event-driven):** WHEN `BARBER`, `STAFF`, `BM`, or `ADMIN` connects to `/hubs/reception` (`HUB-01`), join `user:{UserId}` and `branch:{BranchId}` (`ADMIN` may invoke `JoinBranch(int branchId)`). `BookingService` (`BOOK-02`, `BOOK-05`) and `ReceptionService` (`REC-04`, `REC-05`, `REC-07`) SHALL push `PendingBookingCreated`, `ReceptionBoardChanged`, and `BarberAssigned` strictly **after DB Transaction commit**.
 - **REQ-012 (State-driven):** WHILE `Pbs.Api` is running, `MinuteCronWorker` SHALL execute every `60 seconds` (UTC+7 `DateTime.Now`): auto-unblock expired `BlockedUntilAt <= NOW`, emit 30m-deduplicated `ReceptionAlert` (`PENDING_CONFIRM_OVERDUE > 30m`, `GRACE_PERIOD_EXCEEDED > 10m/15m`), NEVER auto-cancel `CONFIRMED` bookings or auto-insert violations.
 
-### 3.4. Admin Violations & Customer Block Governance (`ADM-17`, `ADM-18`)
-- **REQ-013 (Event-driven):** `ADMIN` reads chain-wide violations & blocked customers via `GET /api/v1/admin/violations` (`ADM-17`) and executes `EXCUSE` (recounts 90d window and auto-unblocks if `< 2`) or `SET_BLOCK` (manual block/unblock with reason) inside 1 DB Transaction via `PATCH /api/v1/admin/violations` (`ADM-18`).
+### 3.4. Admin Violations, Block Governance & Staff Customer Violation Reports (`REC-08`, `ADM-17..20`)
+- **REQ-013 (Event-driven — `ADM-17..18`):** `ADMIN` reads chain-wide violations & blocked customers via `GET /api/v1/admin/violations` (`ADM-17`) and executes `EXCUSE` (recounts 90d window and auto-unblocks if `< BLOCK_VIOLATION_THRESHOLD`) or `SET_BLOCK` (manual block/unblock with reason) inside 1 DB Transaction via `PATCH /api/v1/admin/violations` (`ADM-18`).
+- **REQ-013A (Event-driven — `REC-08`, merged from `plans/261217-staff-report-customer-violation/`):** WHEN `STAFF` or `BRANCH_MANAGER` calls `POST /api/v1/console/customer-reports` (`REC-08`) with `{ customerId, reasonCode: ABUSIVE|FAKE_INFO|SPAM_BOOKING|OTHER, note (1..500), bookingId? }`, the system SHALL force `BranchId = currentUser.BranchId`, validate `customerId` (and optional `bookingId` belonging to that customer & branch), enforce filtered unique pending guard (`409 REPORT_ALREADY_PENDING` if same reporter already has a `PENDING` report for that customer), insert `CustomerReports(Status = 'PENDING')`, and send `Notifications(Type = 'CUSTOMER_REPORT')` to all active `ADMIN` users without creating a `Violations` row or blocking the customer.
+- **REQ-013B (Event-driven — `ADM-19..20`):** WHEN `ADMIN` calls `GET /api/v1/admin/customer-reports?status=PENDING|APPROVED|REJECTED|ALL&branchId=` (`ADM-19`), return up to 300 reports newest-first with customer info, 90d active violation count, `blockedUntilAt`, branch, reporter, booking code, and `pendingCount`. WHEN `ADMIN` calls `PATCH /api/v1/admin/customer-reports/{reportId}` (`ADM-20`) on a `PENDING` report inside 1 DB Transaction:
+  - `decision == "APPROVE"`: insert 1 `Violations(ViolationType = 'STAFF_REPORT')`, link `CustomerReports.ViolationId`, optionally update `Customers.BlockedUntilAt = max(current, NOW + blockDays)` if `blockDays` (`1..365`) is provided, set `Status = 'APPROVED'`, and notify reporter (`CUSTOMER_REPORT_REVIEWED`).
+  - `decision == "REJECT"`: require non-empty `reviewNote` (`400 REVIEW_NOTE_REQUIRED`), set `Status = 'REJECTED'`, and notify reporter (`CUSTOMER_REPORT_REVIEWED`).
+- **REQ-013C (Unwanted — `REC-08`, `ADM-19..20`):** IF `BARBER` or `ADMIN` calls `REC-08` (`403`), duplicate pending report exists (`409 REPORT_ALREADY_PENDING`), `ADM-20` targets a non-`PENDING` report (`409 REPORT_NOT_PENDING`) or missing report (`404 REPORT_NOT_FOUND`) or `REJECT` omits `reviewNote` (`400 REVIEW_NOTE_REQUIRED`), THEN reject without mutating state.
 
 ### 3.5. Frontend Console Screens (`pbs-fe`)
-- **REQ-014 (Ubiquitous):** `pbs-fe` SHALL implement `useSignalRReception.ts` (`HUB-01`), `reception.api.ts` (`// API_ID: REC-01..07`), `admin.api.ts` (`// API_ID: ADM-17..18`), `/console/reception` (4-tab board, Lounge Prep Queue with `MARK_LOUNGE_SERVED` + `UPDATE_PREORDER` & 18+ badge, red `Chemical Safety Alert` badge/banner, Early Pull-Up highlight with manual confirm button calling `REC-05 START`, `Pause Walk-in` toggle for `BM`/`ADMIN`, pinned Shift Handover banner with Save/Ack, bell chime + mute, Walk-in modal disabled when `walkInPaused`), `/console/bookings/:id` (3–5 chain-wide `BarberNote` history, `preOrder`, `Chemical Safety Alert` banner, 24h-locked `BarberNote` editor), `/console/barber/today` & `/console/barber/calendar` (with red `Chemical Safety Alert`), and `/console/admin/violations` (`ADM-17..18`).
+- **REQ-014 (Ubiquitous):** `pbs-fe` SHALL implement `useSignalRReception.ts` (`HUB-01`), `reception.api.ts` (`// API_ID: REC-01..08`), `admin.api.ts` (`// API_ID: ADM-17..20`), `/console/reception` (4-tab board, `pendingConflicts[]` indicators, Lounge Prep Queue, red `Chemical Safety Alert`, Early Pull-Up, `Pause Walk-in`, *"Ghi chú ca"* banner with ACK only for non-author, bell chime + mute), `/console/customers` & `/console/bookings/:id` (with **"Báo cáo vi phạm"** modal calling `REC-08` for `STAFF`/`BM`), `/console/barber/today` & `/console/barber/calendar`, and `/console/admin/violations` (snake_case violation labels + tab **"Báo cáo từ nhân viên (n)"** calling `ADM-19..20`, default 30 blockDays on UI).
 
 ---
 
@@ -166,6 +173,12 @@ stateDiagram-v2
 
 ## Changelog
 
+### v2.2.0 (2026-12-17)
+- **Merged `plans/261217-staff-report-customer-violation/` & Codebase Sync (`API_REGISTRY.md` `v2.4.0`):**
+  - Fixed `Violations.ViolationType` to `UPPER_SNAKE_CASE` (`NO_SHOW`, `LATE_CANCEL`, `ABUSE_CANCEL`, `STAFF_REPORT`) in `ReceptionService.cs` & `AdminViolationsPage.tsx`; removed auto-lockout on `NO_SHOW`/`CANCEL_BY_SHOP`.
+  - Added `REC-08` (`POST /api/v1/console/customer-reports`) for `STAFF`/`BM` and `ADM-19..20` (`GET/PATCH /api/v1/admin/customer-reports`) for `ADMIN` (`CustomerReports` table, `Notifications` `CUSTOMER_REPORT`/`CUSTOMER_REPORT_REVIEWED`, `Phase8CustomerReportTests.cs` 6 tests).
+  - Added `pendingConflicts[]` & traffic-light customer badges on `REC-01`; renamed handover UI to *"Ghi chú ca"* with non-author ACK guard.
+
 ### v2.1.0 (2026-12-13)
 - **V4.3 / API v2.1 Alignment:** Added `REC-07` (`PATCH /api/v1/console/branch-ops` with `PAUSE_WALKIN`, `SAVE_HANDOVER`, `ACK_HANDOVER`) and blocked `REC-04` when `Branches.WalkInPausedDate == Today`.
 - **Lounge, Chemical Safety & Early Pull-Up:** Extended `REC-01`/`REC-03` with `preOrder`, `chemicalSafetyAlert` (`allergyTags`/`allergyNote`), `earlyPullUpSuggestions`, `walkInPaused`, `handoverNote`; added `MARK_LOUNGE_SERVED` & `UPDATE_PREORDER` to `REC-05` (12 actions total); auto-cancelled attached `preOrder` on `REJECT`/`NO_SHOW`/`CANCEL_BY_SHOP`; included `allergyTags`/`allergyNote` on `REC-06`.
@@ -180,14 +193,14 @@ stateDiagram-v2
 
 ## AI Agent Recommendation
 - Status: PENDING HUMAN REVIEW
-- Scope: `.sdd/features/feat-005-reception-barber-realtime/SPEC.md` (`v2.1.0` — Phase 4 Reception, Barber, Realtime & Violations)
-- Recommendation: Human Director duyệt và khóa `SPEC.md` `v2.1.0` cùng `PLAN.md` và `TASKS.md` `v2.1.0` để triển khai Phase 4.
-- Evidence: `docs/BUSINESS_SPEC_V4.3.md` (§3.2–§3.12), `docs/API_REGISTRY.md` (`v2.1.0`: `REC-01..07`, `HUB-01`, `ADM-17..18`), `docs/FRONTEND_STANDARDS.md`.
-- Required human decision: Phê duyệt `SPEC.md` `v2.1.0` (`APPROVED & LOCKED`).
+- Scope: `.sdd/features/feat-005-reception-barber-realtime/SPEC.md` (`v2.2.0` — Merged `plans/261217-staff-report-customer-violation/`, `REC-01..08`, `ADM-17..20`, `pendingConflicts[]`, UPPER_SNAKE_CASE violations)
+- Recommendation: Human Director approve and lock `SPEC.md` `v2.2.0` along with `PLAN.md` & `TASKS.md` `v2.2.0`.
+- Evidence: `pbs-be/Pbs.Api/Features/Reception/`, `Features/Admin/AdminViolation*`, `pbs-be/Pbs.Tests/Phase8CustomerReportTests.cs`, `plans/261217-staff-report-customer-violation/plan.md`.
+- Required human decision: Approve `SPEC.md` `v2.2.0` via `/sdd-review`.
 
 ## Human Final Review
 - Status: APPROVED
-- Decision: Phê duyệt và khóa SPEC.md v2.1.0 (`feat-005-reception-barber-realtime`: HUB-01 SignalR, MinuteCronWorker, REC-01..07 với Lounge Queue, Chemical Safety Alert, Early Pull-Up, Pause Walk-in, Handover Note, 12-action REC-05, ADM-17..18 Violations, FE /console/reception, /console/bookings/:id, /console/barber/*, /console/admin/violations).
+- Decision: Phê duyệt đồng bộ v2.2.0 (REC-01..08, ADM-17..20, HUB-01, ghép plan báo cáo khách vi phạm STAFF_REPORT).
 - Reviewer: Nam, Human Director
-- Reviewed at: 2026-12-13T19:12:16+07:00
-- Follow-up: `/add-execute --feature=feat-005-reception-barber-realtime`
+- Reviewed at: 2026-12-17T14:20:15+07:00
+- Follow-up: SPEC đã khóa APPROVED & LOCKED; dùng làm nguồn sự thật duy nhất cho PLAN/TASKS và kiểm định.

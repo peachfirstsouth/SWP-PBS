@@ -1,8 +1,8 @@
 import { FormEvent, useState } from 'react';
-import { Link, useNavigate, useParams } from 'react-router-dom';
+import { useNavigate, useParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { AlertTriangle, Calendar, Check, Clock, MapPin, Scissors, User } from 'lucide-react';
-import { getBranchBarbers, getPublicBootstrap } from '../../api/catalog.api';
+import { getBranchBarbers, getPublicBootstrap, getPublicProducts } from '../../api/catalog.api';
 import { getConsoleBookingDetail, patchConsoleBooking } from '../../api/reception.api';
 import { getErrorMessage } from '../../api/client';
 import { useAuth } from '../../hooks/useAuth';
@@ -59,6 +59,17 @@ export function ConsoleBookingDetailPage() {
   const canEditServices = isStaff && (b?.status === 'CHECKED_IN' || b?.status === 'IN_PROGRESS');
   const canAssignBarber = isStaff && (b?.status === 'CONFIRMED' || b?.status === 'CHECKED_IN' || b?.status === 'IN_PROGRESS');
   const canReschedule = (isStaff || isAdmin) && (b?.status === 'PENDING_CONFIRMATION' || b?.status === 'CONFIRMED');
+  const canEditPreOrder =
+    isStaff &&
+    (b?.status === 'PENDING_CONFIRMATION' || b?.status === 'CONFIRMED' || b?.status === 'CHECKED_IN' || b?.status === 'IN_PROGRESS');
+  const [loungePickerOpen, setLoungePickerOpen] = useState(false);
+
+  const loungeProductsQ = useQuery({
+    queryKey: ['lounge-products', b?.branchId],
+    queryFn: () => getPublicProducts({ branchId: b!.branchId, preorderable: true, pageSize: 50 }),
+    enabled: loungePickerOpen && !!b?.branchId,
+    staleTime: 30_000,
+  });
 
   const [activeEditor, setActiveEditor] = useState<'barber' | 'reschedule' | 'services' | null>(null);
   const [selectedBarberId, setSelectedBarberId] = useState<number>(0);
@@ -454,24 +465,95 @@ export function ConsoleBookingDetailPage() {
             </div>
           </section>
 
-          {b.preOrder && (
+          {(b.preOrder || canEditPreOrder) && (
             <section className={styles.card}>
               <div className={styles.cardHead}>
                 <div className={styles.cardHeadStack}>
                   <h3>Đồ uống Pre-order Lounge</h3>
-                  <span className={styles.muted}>Mã đơn: <code className="mono">{b.preOrder.orderCode}</code></span>
+                  {b.preOrder ? (
+                    <span className={styles.muted}>Mã đơn: <code className="mono">{b.preOrder.orderCode}</code></span>
+                  ) : (
+                    <span className={styles.muted}>Chưa có đồ uống kèm lịch này.</span>
+                  )}
                 </div>
                 <div className={styles.headActions}>
-                  <span className="badge badgeWarn">{b.preOrder.status}</span>
-                  <Link
-                    to={`/console/orders?orderCode=${encodeURIComponent(b.preOrder.orderCode)}`}
-                    className="btn btnSm"
-                  >
-                    Xem đơn Lounge →
-                  </Link>
+                  {b.preOrder && <span className="badge badgeWarn">{b.preOrder.status}</span>}
+                  {canEditPreOrder && (
+                    <button
+                      type="button"
+                      className="btn btnCta btnSm"
+                      onClick={() => setLoungePickerOpen((v) => !v)}
+                    >
+                      {loungePickerOpen ? 'Đóng menu Lounge' : '+ Thêm đồ uống'}
+                    </button>
+                  )}
                 </div>
               </div>
 
+              {loungePickerOpen && canEditPreOrder && (
+                <div className={styles.editorBox}>
+                  <p className={styles.muted}>Chọn đồ uống còn tồn kho tại chi nhánh để thêm vào Pre-order:</p>
+                  {loungeProductsQ.isLoading ? (
+                    <p className={styles.muted}>Đang tải danh sách đồ uống...</p>
+                  ) : (
+                    <div className={styles.tableWrap ?? 'tableWrap'}>
+                      <table className={`table ${styles.detailTable}`}>
+                        <thead>
+                          <tr>
+                            <th>Món</th>
+                            <th className="num">Tồn kho</th>
+                            <th className="num">Giá</th>
+                            <th className="num">Chọn</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {(loungeProductsQ.data?.items ?? []).map((p) => {
+                            const activeItems =
+                              b.preOrder && b.preOrder.status !== 'CANCELLED' ? b.preOrder.items : [];
+                            const curQty = activeItems.find((x) => x.productId === p.productId)?.quantity ?? 0;
+                            const availStock =
+                              p.branchStocks.find((s) => s.branchId === b.branchId)?.stockQuantity ?? 0;
+                            const handleAddDrink = () => {
+                              const nextMap = new Map(activeItems.map((x) => [x.productId, x.quantity]));
+                              nextMap.set(p.productId, curQty + 1);
+                              const nextItems = Array.from(nextMap.entries()).map(([productId, quantity]) => ({
+                                productId,
+                                quantity,
+                              }));
+                              actionMut.mutate({
+                                body: { action: 'UPDATE_PREORDER', items: nextItems },
+                                successText: `Đã thêm ${p.name} vào Pre-order Lounge.`,
+                              });
+                            };
+                            return (
+                              <tr key={p.productId}>
+                                <td>
+                                  <strong>{p.name}</strong>
+                                  {p.requiresAge18 && <span className="badge badgeBad">18+</span>}
+                                </td>
+                                <td className="num">{availStock}</td>
+                                <td className="num">{formatVnd(p.unitPrice)}</td>
+                                <td className="num">
+                                  <button
+                                    type="button"
+                                    className="btn btnSm"
+                                    disabled={actionMut.isPending || availStock <= curQty}
+                                    onClick={handleAddDrink}
+                                  >
+                                    + Thêm{curQty > 0 ? ` (${curQty})` : ''}
+                                  </button>
+                                </td>
+                              </tr>
+                            );
+                          })}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {b.preOrder && b.preOrder.items.length > 0 && (
               <div className="tableWrap">
                 <table className={`table ${styles.detailTable}`}>
                   <thead>
@@ -479,25 +561,65 @@ export function ConsoleBookingDetailPage() {
                       <th>Món Lounge</th>
                       <th className={`num ${styles.colQty}`}>SL</th>
                       <th className={`num ${styles.colPrice}`}>Thành tiền</th>
+                      {canEditPreOrder && b.preOrder.status !== 'CANCELLED' && <th className="num">Thao tác</th>}
                     </tr>
                   </thead>
                   <tbody>
-                    {b.preOrder.items.map((it) => (
-                      <tr key={it.productId}>
-                        <td>
-                          <div className={styles.itemNameRow}>
-                            <strong>{it.productName}</strong>
-                            {it.requiresAge18 && <span className="badge badgeBad">18+</span>}
-                          </div>
-                          {it.prepNote && <div className={styles.muted}>Ghi chú: {it.prepNote}</div>}
-                        </td>
-                        <td className={`num ${styles.colQty}`}>{it.quantity}</td>
-                        <td className={`num ${styles.colPrice}`}><strong>{formatVnd(it.unitPrice * it.quantity)}</strong></td>
-                      </tr>
-                    ))}
+                    {b.preOrder.items.map((it) => {
+                      const updatePreOrderItem = (newQty: number, label: string) => {
+                        const nextItems = b.preOrder!.items
+                          .map((x) => ({
+                            productId: x.productId,
+                            quantity: x.productId === it.productId ? newQty : x.quantity,
+                          }))
+                          .filter((x) => x.quantity > 0);
+                        actionMut.mutate({
+                          body: { action: 'UPDATE_PREORDER', items: nextItems },
+                          successText: label,
+                        });
+                      };
+                      return (
+                        <tr key={it.productId}>
+                          <td>
+                            <div className={styles.itemNameRow}>
+                              <strong>{it.productName}</strong>
+                              {it.requiresAge18 && <span className="badge badgeBad">18+</span>}
+                            </div>
+                            {it.prepNote && <div className={styles.muted}>Ghi chú: {it.prepNote}</div>}
+                          </td>
+                          <td className={`num ${styles.colQty}`}>{it.quantity}</td>
+                          <td className={`num ${styles.colPrice}`}><strong>{formatVnd(it.unitPrice * it.quantity)}</strong></td>
+                          {canEditPreOrder && b.preOrder!.status !== 'CANCELLED' && (
+                            <td className="num">
+                              <div className={styles.rowActions}>
+                                {it.quantity > 1 && (
+                                  <button
+                                    type="button"
+                                    className="btn btnSm"
+                                    disabled={actionMut.isPending}
+                                    onClick={() => updatePreOrderItem(it.quantity - 1, `Đã giảm 1 ${it.productName} khỏi Pre-order.`)}
+                                  >
+                                    −1
+                                  </button>
+                                )}
+                                <button
+                                  type="button"
+                                  className="btn btnSm"
+                                  disabled={actionMut.isPending}
+                                  onClick={() => updatePreOrderItem(0, `Đã bỏ ${it.productName} khỏi Pre-order Lounge.`)}
+                                >
+                                  Bỏ món
+                                </button>
+                              </div>
+                            </td>
+                          )}
+                        </tr>
+                      );
+                    })}
                   </tbody>
                 </table>
               </div>
+              )}
             </section>
           )}
         </div>

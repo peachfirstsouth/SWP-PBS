@@ -1,21 +1,23 @@
 # CONTEXT.md — `feat-004-online-booking` (Phase 3: Online Booking, 20m Pre-slotting & Guest/Customer Tiers)
 
+> **SRS / SDS / API Registry Alignment (2026-12-18):** SRS `BF-03..04`, `UC-16..22`, `SCR-12..13, 15..16` · SDS Zone C (`Bookings`, `BookingServices`, `Violations`) · `API_REGISTRY.md` `v2.4.0`: `BOOK-01..05` *(đã bỏ `BOOK-06` & `SLOT_HOLD_MINUTES` ở `v2.3.0`; hỗ trợ `PHONE` booking)*.
+
 > **Feature Slug:** `feat-004-online-booking`
 > **Phase Reference:** Phase 3 — `docs/IMPLEMENTATION_PLAN.md`
 > **Architecture Profile:** `.sdd/architecture-profile.md` (`v1.0.0` — `APPROVED` on `2026-12-09T00:33:13+07:00`)
-> **API Scope:** `BOOK-01..10` (`docs/API_REGISTRY.md`)
-> **Status:** `APPROVED`
-> **Created At:** 2026-12-09
+> **API Scope:** `BOOK-01..05` (`docs/API_REGISTRY.md` `v2.4.0` — `BOOK-06` đã bỏ ở `v2.3.0`)
+> **Status:** `DRAFT (PENDING HUMAN REVIEW)`
+> **Updated At:** 2026-12-17
 
 ---
 
 ## 1. Architecture Profile Preflight
 
-- **Governance & Constraints reviewed:** `CONSTITUTION.md`, `AGENTS.md`, `.sdd/architecture-profile.md` (`v1.0.0 APPROVED`), `.sdd/constraints/{global,business,safety}.md`, `docs/BUSINESS_SPEC_V4.2.md` (§3.1–§3.3, §3.7, §4.1, §10, §11), `docs/API_REGISTRY.md` (`BOOK-01..10`), `docs/FRONTEND_STANDARDS.md`.
+- **Governance & Constraints reviewed:** `CONSTITUTION.md`, `AGENTS.md`, `.sdd/architecture-profile.md` (`v1.0.0 APPROVED`), `.sdd/constraints/{global,business,safety}.md`, `docs/BUSINESS_SPEC_V4.3.md` (§3.1–§3.3, §3.7, §4.1, §10, §11), `docs/API_REGISTRY.md` (`BOOK-01..10`), `docs/FRONTEND_STANDARDS.md`.
 - **Approved bindings applied:**
-  - Backend: `.NET 8 LTS` (`net8.0`), single-project Modular Monolith Feature Slice (`pbs-be/Pbs.Api`), EF Core (`Microsoft.EntityFrameworkCore.SqlServer`), `IMemoryCache`, `GuestCookieHelper` (ASP.NET Core Data Protection HttpOnly cookie `pbs_guest_token`), `PolicyService` (24 cached keys), `xUnit` (`pbs-be/Pbs.Tests`).
+  - Backend: `.NET 8 LTS` (`net8.0`), single-project Modular Monolith Feature Slice (`pbs-be/Pbs.Api`), EF Core (`Microsoft.EntityFrameworkCore.SqlServer`), `IMemoryCache`, `GuestCookieHelper` (ASP.NET Core Data Protection HttpOnly cookie `pbs_guest_token`), `PolicyService` (**21 cached keys**), `xUnit` (`pbs-be/Pbs.Tests`).
   - Frontend: React 19 + TypeScript + Vite (`pbs-fe`), pure CSS Modules ("The Dark Room"), TanStack Query, Axios (`withCredentials: true`), `ponytail` (~400 lines/file).
-  - Database: Existing `HalloBarberDb` (28 tables; `Bookings`, `BookingServices`, `Customers`, `Violations`, `CancelReasons`, `Branches`, `BranchClosures`, `Shifts`, `WorkSchedules`, `Barbers`, `BarberServices`, `Services`).
+  - Database: Existing `PhantomBarberDb` (**32 tables**, `Bookings.BookingSource` includes `PHONE`, `Violations.ViolationType` UPPER_SNAKE_CASE).
 
 ---
 
@@ -23,7 +25,7 @@
 
 ### 2.1. Business Problem
 - Customers and guests currently can browse branches, services, barbers, and `/styles`, but cannot calculate available 20-minute slots, book appointments online (solo or 1–3 person group), look up or cancel guest bookings via HttpOnly Cookie / `/lookup`, or manage their own bookings (re-book, reschedule, cancel) in `/account/bookings`.
-- Because Hallo Barber charges **zero booking deposits**, the online booking core must simultaneously prevent schedule fragmentation (dead 20-minute gaps), prevent bot/DDoS spam on guest bookings, enforce tiered privileges (`Guest` vs new `Customer` vs regular `Customer`), and deter no-shows/late cancels via the 90-day violation & 30-day online-booking lockout policy.
+- Because Phantom Barber charges **zero booking deposits**, the online booking core must simultaneously prevent schedule fragmentation (dead 20-minute gaps), prevent bot/DDoS spam on guest bookings, enforce tiered privileges (`Guest` vs new `Customer` vs regular `Customer`), and deter no-shows/late cancels via the 90-day violation & 30-day online-booking lockout policy.
 
 ### 2.2. Business / User Pain if Implemented Incorrectly
 - Exposing every 20-minute grid mark freely creates unbookable 20-minute dead gaps around 40-minute standard haircuts, destroying barber utilization.
@@ -32,15 +34,18 @@
 - Failing to check overlap & capacity inside a DB Transaction allows double-booking the same barber or exceeding branch chair capacity under concurrent requests.
 
 ### 2.3. Desired Behavior
-- **20-Minute Pre-slotting & Anti-Fragmentation (`BOOK-01`):** Computes `:00 / :20 / :40` availability intersecting `[OpenTime, CloseTime]`, `BranchClosures`, `Shifts`/`WorkSchedules`, `BarberServices`, active bookings (`CONFIRMED`/`CHECKED_IN`/`IN_PROGRESS`), and `MIN_SLOT_GAP_MINUTES = 40` (with 20-minute single-service exception), dynamically recalculating when services or group size (`1–3`) change.
-- **Guest Flow (`BOOK-02..05`):** Turnstile + Honeypot + Rate Limit (`3/15m`, `5/day` per IP/Fingerprint) + `<= 60m` + no `MASTER` + max `1` open booking/group per phone → creates `N` `Bookings` rows sharing `GroupCode` in `PENDING_CONFIRMATION` (Soft Lock), sets `pbs_guest_token` HttpOnly cookie, supports F5 banner (`BOOK-03`), `/lookup` (`BOOK-04`), and self-cancel (`BOOK-05`).
-- **Customer Flow (`BOOK-06..10`):** Full access to `MASTER` and `> 60m` services; enforces `BlockedUntilAt`, no overlapping `CustomerId` bookings, open limits (`1` new customer; `2/day` & `3/chain` regular customer); regular customers enter `CONFIRMED` (Hard Lock) directly when `REQUIRE_CONFIRM_FOR_CUSTOMERS = false`; supports `MyBookings` + 1-tap `Re-book` (`BOOK-07..08`), reschedule (`>= 120m`, `<= 2` times, same branch, `BOOK-09`), and self-cancel with automatic `LateCancel`/`AbuseCancel` violation recording and 30-day lockout (`BOOK-10`).
+- **20-Minute Pre-slotting (`BOOK-01`):** Computes `:00 / :20 / :40` availability intersecting `[OpenTime, CloseTime]`, `BranchClosures` (date ranges), `Shifts`/`WorkSchedules`, `BarberServices`, and active bookings. Pre-slotting (`MIN_SLOT_GAP_MINUTES = 40`) applies to specific-barber seats (`barberId != null`); `barberId == null` (*"Để tiệm sắp xếp"*) opens all feasible slots. Temporary slot hold (`BOOK-06`) was removed in `v2.3.0`. Both `Guest` and `Customer` can select all services and barbers (including `MASTER`).
+- **Unified Creation (`BOOK-02`):** Supports 1–3 seats + optional Lounge Pre-order (`Orders(PREORDER_PENDING)`, 18+ gate, 0 stock deduction) + Chemical Safety (`AllergyTags`/`AllergyNote`/`ChemicalAlertAck`):
+  - **Guest:** Turnstile + Honeypot + Rate Limit → `PENDING_CONFIRMATION` (Soft Lock) + `pbs_guest_token` cookie.
+  - **Customer:** No automatic open-booking cap; blocked only if Admin set `BlockedUntilAt > NOW` (`403 CUSTOMER_BLOCKED`); regular customers (`>= 1 COMPLETED` & `0` violations/90d) enter `CONFIRMED` directly when `REQUIRE_CONFIRM_FOR_CUSTOMERS = false`.
+  - **Staff Phone Booking (`BookingSource = 'PHONE'`):** `STAFF` books on behalf of phone callers → `CONFIRMED` directly, forced to Staff's branch, skips Turnstile/rate-limit/GuestCookie/block check.
+- **Self-Service (`BOOK-03..05`):** Guest F5 banner & `/lookup`, Customer `MyBookings` + 1-tap `Re-book`, `RESCHEDULE` (`>= 120m`, `<= 2x`, preserves `preOrder`), `CANCEL` (`>= 120m` free without 30d cap; `< 120m` records `LATE_CANCEL` violation without auto-lockout; auto-cancels `preOrder`). `BarberNote` is strictly hidden.
 
 ---
 
 ## 3. Domain Glossary & Scope
 
-- **API Scope (10 registered endpoints in `docs/API_REGISTRY.md`):** `BOOK-01`..`BOOK-10`.
+- **API Scope (5 registered endpoints in `docs/API_REGISTRY.md` `v2.4.0`):** `BOOK-01`..`BOOK-05` (`BOOK-06` removed in `v2.3.0`).
 - **Key Terms:**
   - `Pre-slotting`: Locking intermediate 20m ticks so neither leading nor trailing gap around `[StartAt, EndAt)` is `< MIN_SLOT_GAP_MINUTES (40m)` unless `0` (exception: `D = 20m` may fill an existing exact 20m gap).
   - `Soft Lock` (`PENDING_CONFIRMATION`) vs `Hard Lock` (`CONFIRMED`): Soft Lock awaits Reception confirmation and does not exclusively block Hard Lock capacity until confirmed; Hard Lock occupies capacity immediately.
@@ -81,16 +86,14 @@
 
 ## AI Agent Recommendation
 - Status: PENDING HUMAN REVIEW
-- Scope: `.sdd/features/feat-004-online-booking/CONTEXT.md` (SDD Phase 0 for Phase 3 — Online Booking)
-- Recommendation: Approve `CONTEXT.md` together with `SPEC.md` (`v1.0.0`) and the 4 transparent assumptions in Section 5 to proceed to `/sdd-plan --feature=feat-004-online-booking`.
-- Evidence: `docs/BUSINESS_SPEC_V4.2.md` (§3.1–§3.3, §3.7, §4.1, §10), `docs/API_REGISTRY.md` (`BOOK-01..10`), `docs/FRONTEND_STANDARDS.md`, `.sdd/architecture-profile.md` (`v1.0.0 APPROVED`).
-- Risks and assumptions: WorkSchedules fallback ensures `/book` is immediately testable in Phase 3 while automatically yielding to published rosters in Phase 6.
-- Alternatives considered: Seeding fake `WorkSchedules` rows for 14 rolling days — rejected because static seed dates expire quickly.
-- Required human decision: Confirm the 4 assumptions and approve `CONTEXT.md` + `SPEC.md` to unlock `/sdd-plan --feature=feat-004-online-booking`.
+- Scope: `.sdd/features/feat-004-online-booking/CONTEXT.md` (Synced 2026-12-17: `BOOK-01..05`, removed `BOOK-06` slot hold, added `STAFF` phone booking `Source='PHONE'`, removed Guest duration/MASTER/open-booking caps, `LATE_CANCEL` snake_case)
+- Recommendation: Human Director approve synced `CONTEXT.md`.
+- Evidence: `pbs-be/Pbs.Api/Features/Bookings/`, `docs/API_REGISTRY.md` (`v2.4.0`), `pbs-be/sql/09_booking_source_phone.sql`, `10_remove_slot_hold.sql`, `13_remove_unused_policies.sql`, `plans/261217-staff-report-customer-violation/phase-01-fix-violation-type-codes.md`.
+- Required human decision: Approve `CONTEXT.md` via `/sdd-review`.
 
 ## Human Final Review
 - Status: APPROVED
-- Decision: Approved CONTEXT.md for Phase 3 (feat-004-online-booking) including all 4 assumptions (WorkSchedules fallback before Phase 6, IMemoryCache guest rate limit + Dev Turnstile bypass, Phase 4 SignalR hookup, per-seat reschedule/cancel).
+- Decision: Phê duyệt đồng bộ v3.0.0 (BOOK-01..05, bỏ BOOK-06 slot hold, thêm đặt hộ tổng đài PHONE, chuẩn hóa LATE_CANCEL).
 - Reviewer: Nam, Human Director
-- Reviewed at: 2026-12-09T02:33:45+07:00
-- Follow-up: Lock SPEC.md and generate PLAN.md (/sdd-plan --feature=feat-004-online-booking).
+- Reviewed at: 2026-12-17T14:20:15+07:00
+- Follow-up: Duyệt đồng bộ SPEC.md, PLAN.md và TASKS.md của feature.

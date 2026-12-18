@@ -1,4 +1,4 @@
-# Hướng dẫn Multi-Agent Orchestration — Hallo Barber (PBS)
+# Hướng dẫn Multi-Agent Orchestration — Phantom Barber (PBS)
 
 Tài liệu này định nghĩa cách phối hợp nhiều Agent an toàn trong khung SDD + ADD cho `C:\Nam\PBS`.
 

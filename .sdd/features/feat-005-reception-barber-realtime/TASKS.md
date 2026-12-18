@@ -1,11 +1,11 @@
-# TASKS.md — `feat-005-reception-barber-realtime` (Phase 4: Reception Board, Lounge Queue, Chemical Alert, Early Pull-Up, Branch Ops, SignalR & Violations — API v2.1)
+# TASKS.md — `feat-005-reception-barber-realtime` (Phase 4: Reception Board, Lounge Queue, Chemical Alert, Early Pull-Up, Branch Ops, SignalR, Violations & Customer Reports — API v2.4)
 
 > **Feature Slug:** `feat-005-reception-barber-realtime`
-> **Spec Reference:** `.sdd/features/feat-005-reception-barber-realtime/SPEC.md` (`v2.1.0` — `DRAFT — PENDING HUMAN REVIEW`)
-> **Plan Reference:** `.sdd/features/feat-005-reception-barber-realtime/PLAN.md` (`v2.1.0` — `DRAFT — PENDING HUMAN REVIEW`)
+> **Spec Reference:** `.sdd/features/feat-005-reception-barber-realtime/SPEC.md` (`v2.2.0` — `DRAFT — PENDING HUMAN REVIEW`)
+> **Plan Reference:** `.sdd/features/feat-005-reception-barber-realtime/PLAN.md` (`v2.2.0` — `DRAFT — PENDING HUMAN REVIEW`)
 > **Architecture Profile:** `.sdd/architecture-profile.md` (`v1.0.0` — `APPROVED`)
-> **Status:** `APPROVED`
-> **Updated At:** 2026-12-13
+> **Status:** `DRAFT (PENDING HUMAN REVIEW)`
+> **Updated At:** 2026-12-17
 
 ---
 
@@ -18,6 +18,7 @@
 | `TASK-003` | Admin Violations (`ADM-17..18`) & Focused Backend Tests (`Phase4ReceptionTests.cs`) | BE Feature Slice + Test (`xUnit`) | `[TASK-002]` | `DONE` |
 | `TASK-004` | FE `reception.api.ts` (`REC-01..07`), `useSignalRReception.ts` (`HUB-01`) & `/console/reception` (Lounge Queue, Chemical Alert, Early Pull-Up, Handover, Pause Walk-in) | FE API + Realtime + UI (React 19, TS, CSS Modules, TanStack Query) | `[TASK-002]` | `DONE` |
 | `TASK-005` | FE `/console/bookings/:id`, `/console/barber/*`, `/console/admin/violations`, Router/Nav Wiring & Full Verification Gate | FE Feature UI + Verification Gate | `[TASK-003, TASK-004]` | `DONE` |
+| `TASK-006` | *(Merged `plans/261217-staff-report-customer-violation/`)* Fix UPPER_SNAKE_CASE violation codes, add `REC-08` & `ADM-19..20` (`CustomerReports`), FE report modal + Admin review tab, `Phase8CustomerReportTests.cs` (6 tests) | BE + FE + xUnit | `[TASK-005]` | `DONE` |
 
 ---
 
@@ -119,14 +120,14 @@
 
 ## AI Agent Recommendation
 - Status: PENDING HUMAN REVIEW
-- Scope: `.sdd/features/feat-005-reception-barber-realtime/TASKS.md` (`v2.1.0` — `TASK-001..TASK-005`)
-- Recommendation: Human Director duyệt `SPEC.md`, `PLAN.md`, và `TASKS.md` `v2.1.0` để mở khóa `/add-execute --feature=feat-005-reception-barber-realtime`.
-- Evidence: `SPEC.md` (`v2.1.0 DRAFT`), `PLAN.md` (`v2.1.0 DRAFT`), `.sdd/architecture-profile.md` (`v1.0.0 APPROVED`).
-- Required human decision: Phê duyệt `TASKS.md` `v2.1.0`.
+- Scope: `.sdd/features/feat-005-reception-barber-realtime/TASKS.md` (`v2.2.0` — `TASK-001..TASK-006`, merged `plans/261217-staff-report-customer-violation/`)
+- Recommendation: Human Director approve `TASKS.md` `v2.2.0` reflecting completed implementation (`49` tests pass).
+- Evidence: `pbs-be/Pbs.Tests/Phase4ReceptionTests.cs`, `Phase8CustomerReportTests.cs`, `plans/261217-staff-report-customer-violation/plan.md`.
+- Required human decision: Approve `TASKS.md` `v2.2.0` via `/sdd-review`.
 
 ## Human Final Review
 - Status: APPROVED
-- Decision: Phê duyệt TASKS.md v2.1.0 (`TASK-001..TASK-005`) cho `feat-005-reception-barber-realtime` và mở khóa thực thi Phase 4.
+- Decision: Phê duyệt đồng bộ v2.2.0 (REC-01..08, ADM-17..20, HUB-01, ghép plan báo cáo khách vi phạm STAFF_REPORT).
 - Reviewer: Nam, Human Director
-- Reviewed at: 2026-12-13T19:12:16+07:00
-- Follow-up: Thực thi tuần tự `TASK-001..TASK-005` theo verification gate.
+- Reviewed at: 2026-12-17T14:20:15+07:00
+- Follow-up: Hoàn tất duyệt SDD; chạy /sdd-trace --diff khi cần kiểm tra truy vết.

@@ -1,19 +1,20 @@
 # SPEC.md — `feat-006-payments-pos-inventory` (Phase 5: Payments, Combined Booking+Lounge Checkout, Physical Vouchers, POS & Branch Inventory — API v2.1)
 
 > **Feature Slug:** `feat-006-payments-pos-inventory`
-> **Version:** `2.1.0` (SemVer — Minor Feature Upgrade over `v2.0.0`)
-> **Status:** `APPROVED & LOCKED`
-> **Spec Depth:** `Formal` (All 8 mandatory sections + State Diagram — Risk High × Complexity High: financial transactions, combined Booking + Lounge Pre-order atomic finalization with 2 `Payments` rows preserving SQL `CHECK Exclusive Arc`, immutable 10% barber commission on service net only, `STAFF` vs `BRANCH_MANAGER` physical voucher cap, HMAC-SHA256 idempotent PayOS webhook, `15s` PayOS HTTP timeout outside DB transactions, 15m `IMemoryCache` POS cart, and transactional non-negative inventory ledger)
+> **Version:** `2.2.0` (SemVer — Minor Sync: `PayosPendingOrders` DB persistence, 0₫ cash payments, `INV-02` `lossSummary`/`pendingTransfers`, `INV-03` duplicate & transfer matching guards)
+> **Status:** `DRAFT`
+> **Spec Depth:** `Formal` (All 8 mandatory sections + State Diagram — combined Booking + Lounge Pre-order atomic finalization, `Payments.Amount >= 0`, `PayosPendingOrders` DB persistence, 10% service-only commission, `STAFF` vs `BM` voucher cap, HMAC-SHA256 idempotent PayOS webhook, `15s` PayOS HTTP timeout outside DB Tx, inventory ledger with loss audit & transfer matching)
 > **Architecture Profile:** `.sdd/architecture-profile.md` (`v1.0.0` — `APPROVED` on `2026-12-09T00:33:13+07:00`)
-> **Context Reference:** `.sdd/features/feat-006-payments-pos-inventory/CONTEXT.md`
-> **Single Source of Truth:** `docs/BUSINESS_SPEC_V4.3.md` (29 tables, 27 `PolicySettings`, §3.8, §5.1–§5.3, §6.1–§6.2, §9–§11), `docs/API_REGISTRY.md` (`v2.1.0` — `PAY-01..04`, `INV-01..03`), `docs/FRONTEND_STANDARDS.md` (§6.3, §7), `docs/IMPLEMENTATION_PLAN.md` (Phase 5)
+> **Context Reference:** `.sdd/features/feat-006-payments-pos-inventory/CONTEXT.md` (`DRAFT — PENDING HUMAN REVIEW`)
+> **Single Source of Truth:** `docs/BUSINESS_SPEC_V4.3.md`, `docs/API_REGISTRY.md` (`v2.4.0` — `PAY-01..04`, `INV-01..03`), `pbs-be/sql/11_payments_allow_zero_amount.sql`, `12_payos_pending_orders.sql`
 
 ---
 
 ## Clarification-First: Confirmed Assumptions
 
 1. **PayOS Dev Fallback (`PAY-01`, `PAY-02`, `PAY-03`):** Use live PayOS REST API via named `HttpClient("PayOS")` (`Timeout = 15s`) when `PayOS:ClientId`/`ApiKey`/`ChecksumKey` are configured; when empty in `Development`, return a deterministic mock QR + `checkoutUrl` while still validating real HMAC-SHA256 signatures in `PAY-02`.
-2. **PayOS `orderCode` Cache (`PAY-01`, `PAY-02`, `PAY-03`):** Store numeric `orderCode` metadata in `IMemoryCache` (30m TTL for `BOOKING`, 15m TTL for `POS`) containing `{ Purpose, BookingId, PreOrderId?, PosCart?, BranchId, StaffUserId, Discount* }`.
+2. **PayOS `orderCode` Persistence (`PAY-01`, `PAY-02`, `PAY-03`):** Persist numeric `orderCode` metadata in DB table **`PayosPendingOrders`** (migration `12_payos_pending_orders.sql`, NOT `IMemoryCache`) with `{ OrderCode, Purpose, BranchId, PayloadJson, ExpiresAt }` so pending PayOS checkouts survive API restarts; expired rows are pruned on insert.
+2A. **Zero-Amount Cash Payments (`PAY-01`):** `Payments.Amount >= 0` (migration `11_payments_allow_zero_amount.sql`) permits 100%-discounted cash bookings/POS orders (`FinalAmount = 0₫`) to finalize cleanly (`PAYOS` still requires `totalCharge > 0`).
 3. **Combined Booking + Lounge Pre-order Checkout (§3.8):** Voucher discounts submitted on `PAY-01 (purpose: "BOOKING")` apply to the Booking's service `Subtotal` (determining `CommissionAmount = FLOOR(Booking.FinalAmount * BARBER_COMMISSION_PERCENT / 100)` strictly on service net). Attached Lounge `Orders (Status IN ('PREORDER_PENDING', 'LOUNGE_SERVED'))` finalize atomically in the same DB Transaction with `0%` barber commission and a separate `Payments (Purpose = 'POS', OrderId = Order.OrderId, BookingId = NULL)` row to preserve SQL `CHECK Exclusive Arc` and COGS accounting.
 4. **Closed-Day POS Guard (`PAY-01` `purpose: "POS"`):** Block standalone POS checkout when `Today` falls within any active `BranchClosures` range (`ClosureDate <= Today <= ClosureEndDate`) per §4.1.
 5. **Atomic Stock Deduction (`PAY-01`, `PAY-02`, `INV-03`):** Enforce `StockQuantity >= qty` inside EF Core DB Transactions (`409 INSUFFICIENT_STOCK`).
@@ -84,8 +85,11 @@ stateDiagram-v2
   - `GET /api/v1/pos/orders` (`PAY-04`): `?orderId={id}` returns single order detail (including `bookingId`, `status`, `prepNote`, `OrderItems`, payment/discount); otherwise returns branch-scoped paginated `Orders` (`AsNoTracking()`, `CreatedAt DESC`).
 
 ### 3.2. Branch Inventory Ledger (`INV-01`..`INV-03`)
-- **REQ-010 (Event-driven — `INV-01`, `INV-02`):** `GET /api/v1/inventory/stocks` (`INV-01`, `STAFF`/`BM`/`ADMIN`) returns branch stocks with `isLowStock = StockQuantity <= LOW_STOCK_THRESHOLD` (`CostPrice` only for `ADMIN`, `AsNoTracking()`); `GET /api/v1/inventory/transactions` (`INV-02`, `BM`/`ADMIN`) returns branch ledger + `imbalancedTransfers[]` (`ADMIN`).
-- **REQ-011 (Event-driven — `INV-03`):** `POST /api/v1/inventory/transactions` (`BM`/`ADMIN`, mandatory non-empty `note`) executes inside 1 DB Transaction for `STOCK_IN`, `INTERNAL_USE`, `DAMAGED`, `ADJUSTMENT`, and `TRANSFER` (`TRANSFER_OUT`/`TRANSFER_IN` matching `TRANSFER-<From>-<To>-<YYYYMMDD>`), enforcing `StockQuantity + delta >= 0` (`409 INSUFFICIENT_STOCK`).
+- **REQ-010 (Event-driven — `INV-01`, `INV-02`):** `GET /api/v1/inventory/stocks` (`INV-01`, `STAFF`/`BM`/`ADMIN`) returns branch stocks with `isLowStock = StockQuantity <= LOW_STOCK_THRESHOLD` (`CostPrice` only for `ADMIN`, `AsNoTracking()`); `GET /api/v1/inventory/transactions` (`INV-02`, `BM`/`ADMIN`, supporting `fromDate`/`toDate` `yyyy-MM-dd`, `branchId`, `productId`, `type`, `referenceCode`) returns branch ledger + **`lossSummary`** (for `ADMIN`: non-sale stock reductions grouped by branch & actor) + **`pendingTransfers`** (unreceived sent transfers; `BM` sees transfers sent to their own branch).
+- **REQ-011 (Event-driven — `INV-03`):** `POST /api/v1/inventory/transactions` (`BM`/`ADMIN`, mandatory non-empty `note`) executes inside 1 DB Transaction:
+  - `STOCK_IN`: batch intake sharing `ReferenceCode` (`<= 60` chars; duplicate `ReferenceCode` in same branch returns `409 DUPLICATE_REFERENCE`), `QuantityDelta > 0`.
+  - `INTERNAL_USE` / `DAMAGED` / `ADJUSTMENT`: enforces `StockQuantity + delta >= 0` (`409 INSUFFICIENT_STOCK`).
+  - `TRANSFER`: `TRANSFER_OUT` / `TRANSFER_IN` using `ReferenceCode = TRANSFER-CN<send>-CN<recv>-<YYYYMMDD>[-<suffix>]`; `TRANSFER_IN` requires a matching existing `TRANSFER_OUT`, exact quantity, and single receipt (`TRANSFER_NOT_FOUND`, `TRANSFER_MISMATCH`, `DUPLICATE_REFERENCE`).
 
 ### 3.3. Frontend Console Screens (`pbs-fe`)
 - **REQ-012 (Ubiquitous):** `pbs-fe` SHALL implement `src/api/payments.api.ts` (`// API_ID: PAY-01`, `PAY-03`, `PAY-04`), `src/api/inventory.api.ts` (`// API_ID: INV-01..03`), live **Collect & Complete modal** in `/console/reception` (showing separated Service Subtotal − Voucher Discount + Attached Lounge Pre-order Total = Grand Total, `Thu tiền mặt` `PAY-01 CASH`, `Tạo mã QR PayOS` `PAY-01 PAYOS` + `PAY-03?payosOrderCode=` polling), `/console/pos`, `/console/orders`, `/console/payments`, `/console/inventory`, and `/console/inventory/stock-in` (Ponytail ~400 lines/file, pure CSS Modules, zero animations).
@@ -150,6 +154,12 @@ stateDiagram-v2
 
 ## Changelog
 
+### v2.2.0 (2026-12-17)
+- **Codebase Sync (`API_REGISTRY.md` `v2.4.0`):**
+  - Persisted pending PayOS orders in DB table `PayosPendingOrders` (migration `12`) instead of `IMemoryCache` so checkouts survive API restarts; consolidated `PAY-01..04` in `Features/Payments`.
+  - Allowed `0₫` cash payments via `Payments.Amount >= 0` (migration `11`).
+  - Added `lossSummary` & `pendingTransfers` (`fromDate`/`toDate`) to `INV-02` and `DUPLICATE_REFERENCE` / `TRANSFER_NOT_FOUND` / `TRANSFER_MISMATCH` guards to `INV-03`; added `Phase5SqlConcurrencyTests.cs`.
+
 ### v2.1.0 (2026-12-13)
 - **V4.3 / API v2.1 Alignment:** Extended `PAY-01` & `PAY-02` (`purpose: "BOOKING"`) to atomically finalize any attached Lounge `preOrder` (`Orders.Status IN ('PREORDER_PENDING', 'LOUNGE_SERVED')` -> `COMPLETED`, deduct `BranchInventories`, record `InventoryTransactions(SALE)`, insert 2 `Payments` rows: 1 `BOOKING` + 1 `POS` preserving `CHECK Exclusive Arc`, while keeping 10% `CommissionAmount` strictly on service net).
 
@@ -163,14 +173,14 @@ stateDiagram-v2
 
 ## AI Agent Recommendation
 - Status: PENDING HUMAN REVIEW
-- Scope: `.sdd/features/feat-006-payments-pos-inventory/SPEC.md` (`v2.1.0` — Phase 5 Payments, POS & Inventory)
-- Recommendation: Human Director duyệt và khóa `SPEC.md` `v2.1.0` cùng `PLAN.md` và `TASKS.md` `v2.1.0` để triển khai Phase 5.
-- Evidence: `docs/BUSINESS_SPEC_V4.3.md` (§3.8, §5.1–§5.3, §6.1–§6.2), `docs/API_REGISTRY.md` (`v2.1.0`: `PAY-01..04`, `INV-01..03`).
-- Required human decision: Phê duyệt `SPEC.md` `v2.1.0` (`APPROVED & LOCKED`).
+- Scope: `.sdd/features/feat-006-payments-pos-inventory/SPEC.md` (`v2.2.0` — `PayosPendingOrders` DB table, 0₫ cash payments, `INV-02` `lossSummary`/`pendingTransfers`, `INV-03` guards)
+- Recommendation: Human Director approve and lock `SPEC.md` `v2.2.0`.
+- Evidence: `pbs-be/Pbs.Api/Features/Payments/PaymentService.cs`, `Features/Inventory/InventoryService.cs`, `pbs-be/sql/11_payments_allow_zero_amount.sql`, `12_payos_pending_orders.sql`, `docs/API_REGISTRY.md` (`v2.4.0`).
+- Required human decision: Approve `SPEC.md` `v2.2.0` via `/sdd-review`.
 
 ## Human Final Review
 - Status: APPROVED
-- Decision: Phê duyệt và khóa SPEC.md v2.1.0 (`feat-006-payments-pos-inventory`: PAY-01..04 chốt gộp Pre-order Lounge + Exclusive Arc + PayOS + POS cache 15p, INV-01..03 tồn kho & sổ cái chi nhánh).
+- Decision: Phê duyệt đồng bộ v2.2.0 (PAY-01..04, PayosPendingOrders DB, thu tiền mặt 0₫, INV-01..03 lossSummary/pendingTransfers).
 - Reviewer: Nam, Human Director
-- Reviewed at: 2026-12-13T19:40:24+07:00
-- Follow-up: Chờ lệnh Human Director để bắt đầu `/add-execute --feature=feat-006-payments-pos-inventory`.
+- Reviewed at: 2026-12-17T14:20:15+07:00
+- Follow-up: SPEC đã khóa APPROVED & LOCKED; dùng làm nguồn sự thật duy nhất cho PLAN/TASKS và kiểm định.

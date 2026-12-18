@@ -569,3 +569,11 @@
     table-layout: auto;
   }
 }
+
+.rowActions {
+  display: inline-flex;
+  gap: 6px;
+  align-items: center;
+  justify-content: flex-end;
+  white-space: nowrap;
+}

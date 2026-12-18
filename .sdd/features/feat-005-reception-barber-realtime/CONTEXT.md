@@ -1,21 +1,23 @@
 # CONTEXT.md — `feat-005-reception-barber-realtime` (Phase 4: Reception Board, Walk-in, SignalR, Cron 60s, Barber Screens & Violations)
 
+> **SRS / SDS / API Registry Alignment (2026-12-18):** SRS `BF-05..06`, `UC-23..32`, `SCR-17..23, 45`, `HUB-01`, `JOB-01..03` · SDS Zone C (`Bookings`, `Violations`, `CustomerReports`) · `API_REGISTRY.md` `v2.4.0`: `REC-01..08`, `HUB-01`, `ADM-17..20`.
+
 > **Feature Slug:** `feat-005-reception-barber-realtime`
-> **Phase Reference:** Phase 4 — `docs/IMPLEMENTATION_PLAN.md`
+> **Phase Reference:** Phase 4 — `docs/IMPLEMENTATION_PLAN.md` (+ hợp nhất `plans/261217-staff-report-customer-violation/`)
 > **Architecture Profile:** `.sdd/architecture-profile.md` (`v1.0.0` — `APPROVED` on `2026-12-09T00:33:13+07:00`)
-> **API Scope:** `REC-01..16`, `HUB-01`, `ADM-25..27` (`docs/API_REGISTRY.md`)
-> **Status:** `APPROVED`
-> **Created At:** 2026-12-09
+> **API Scope:** `REC-01..08`, `HUB-01`, `ADM-17..20` (`docs/API_REGISTRY.md` `v2.4.0`)
+> **Status:** `DRAFT (PENDING HUMAN REVIEW)`
+> **Updated At:** 2026-12-17
 
 ---
 
 ## 1. Architecture Profile Preflight
 
-- **Governance & Constraints reviewed:** `CONSTITUTION.md`, `AGENTS.md`, `.sdd/architecture-profile.md` (`v1.0.0 APPROVED`), `.sdd/constraints/{global,business,safety}.md`, `docs/BUSINESS_SPEC_V4.2.md` (§3.2–§3.7, §4.1, §10, §11), `docs/API_REGISTRY.md` (`REC-01..16`, `HUB-01`, `ADM-25..27`), `docs/FRONTEND_STANDARDS.md` (§5, §6.3, §7).
+- **Governance & Constraints reviewed:** `CONSTITUTION.md`, `AGENTS.md`, `.sdd/architecture-profile.md` (`v1.0.0 APPROVED`), `.sdd/constraints/{global,business,safety}.md`, `docs/BUSINESS_SPEC_V4.3.md` (§3.2–§3.7, §4.1, §10, §11), `docs/API_REGISTRY.md` (`REC-01..16`, `HUB-01`, `ADM-25..27`), `docs/FRONTEND_STANDARDS.md` (§5, §6.3, §7).
 - **Approved bindings applied:**
   - Backend: `.NET 8 LTS` (`net8.0`), single-project Modular Monolith Feature Slice (`pbs-be/Pbs.Api`), EF Core (`Microsoft.EntityFrameworkCore.SqlServer`), ASP.NET Core SignalR in-memory (`/hubs/reception`), `BackgroundService` (`MinuteCronWorker`), `PolicyService` (24 cached keys), `xUnit` (`pbs-be/Pbs.Tests`).
   - Frontend: React 19 + TypeScript + Vite (`pbs-fe`), pure CSS Modules ("The Dark Room"), TanStack Query, Axios (`withCredentials: true`), `@microsoft/signalr`, `ponytail` (~400 lines/file).
-  - Database: Existing `HalloBarberDb` (28 tables; `Bookings`, `BookingServices`, `Customers`, `Barbers`, `BarberServices`, `Services`, `Violations`, `CancelReasons`, `Notifications`, `Branches`, `BranchClosures`, `Shifts`, `WorkSchedules`). Zero new tables or columns.
+  - Database: Existing `PhantomBarberDb` (**32 tables**, including `CustomerReports` and `Violations.ViolationType IN ('NO_SHOW','LATE_CANCEL','ABUSE_CANCEL','STAFF_REPORT')` from migration `14_customer_reports.sql`).
 
 ---
 
@@ -49,7 +51,10 @@
 
 ## 3. Domain Glossary & Scope
 
-- **API Scope (20 registered items in `docs/API_REGISTRY.md`):** `REC-01..16` (16 REST), `ADM-25..27` (3 REST), `HUB-01` (1 SignalR Hub).
+- **API Scope (12 REST + 1 Hub in `docs/API_REGISTRY.md` `v2.4.0`):** `REC-01..08` (8 REST, including `REC-08` Staff/BM report customer violation), `ADM-17..20` (4 REST, including `ADM-19..20` Admin review customer reports), `HUB-01` (1 SignalR Hub).
+- **Merged Plan (`plans/261217-staff-report-customer-violation/`):**
+  - Standardized `Violations.ViolationType` to `UPPER_SNAKE_CASE` (`NO_SHOW`, `LATE_CANCEL`, `ABUSE_CANCEL`, `STAFF_REPORT`) across BE (`ReceptionService`, `BookingService`) and FE (`AdminViolationsPage`), fixing SQL `CK_Violations_Type` mismatch.
+  - Added `CustomerReports` workflow: `STAFF`/`BM` report customer (`REC-08`) → `PENDING` (no violation/block yet) → `ADMIN` reviews (`ADM-19`, `ADM-20` `APPROVE`/`REJECT`) → on `APPROVE` writes `Violations(STAFF_REPORT)` + optional `blockDays` (1–365) and notifies reporter. System **never auto-blocks** customers.
 - **Key Terms:**
   - `Grace Period`: `NOSHOW_ALERT_MINUTES = 10m` for `Guest`; `GRACE_PERIOD_CUSTOMER_MINUTES = 15m` for authenticated `Customer`. Triggers alert only — never auto-cancels or auto-penalizes.
   - `byShop = true`: Shop-initiated reschedule (`REC-09`), exempt from `FREE_CANCEL_MINUTES (120m)` and `MAX_RESCHEDULES_PER_BOOKING (2)`, zero violation, persists `RescheduledByUserId`, `RescheduledAt`, `RescheduleReason` on `Bookings`.
@@ -93,16 +98,14 @@
 
 ## AI Agent Recommendation
 - Status: PENDING HUMAN REVIEW
-- Scope: `.sdd/features/feat-005-reception-barber-realtime/CONTEXT.md` (SDD Phase 0 for Phase 4 — Reception, Walk-in, SignalR, Cron 60s, Barber & Violations)
-- Recommendation: Approve `CONTEXT.md` and the 5 transparent assumptions in Section 5 to unlock `/sdd-spec --feature=feat-005-reception-barber-realtime`.
-- Evidence: `docs/BUSINESS_SPEC_V4.2.md` (§3.2–§3.7, §4.1, §10, §11), `docs/API_REGISTRY.md` (`REC-01..16`, `HUB-01`, `ADM-25..27`), `docs/FRONTEND_STANDARDS.md` (§5, §6.3, §7), `.sdd/architecture-profile.md` (`v1.0.0 APPROVED`).
-- Risks and assumptions: `MinuteCronWorker` uses `IMemoryCache` deduplication for SignalR `ReceptionAlert` while `REC-01` computes live overdue flags from DB so alerts are never lost on page reload.
-- Alternatives considered: Storing alert-sent flags in SQL — rejected because `AGENTS.md` forbids adding columns/tables outside the 28-table schema.
-- Required human decision: Confirm the 5 assumptions in Section 5 and approve `CONTEXT.md` so we can draft `SPEC.md` (`v1.0.0`).
+- Scope: `.sdd/features/feat-005-reception-barber-realtime/CONTEXT.md` (Synced 2026-12-17: `REC-01..08`, `ADM-17..20`, `HUB-01`, merged `plans/261217-staff-report-customer-violation/`)
+- Recommendation: Human Director approve synced `CONTEXT.md`.
+- Evidence: `pbs-be/Pbs.Api/Features/Reception/`, `Features/Admin/AdminViolations*`, `docs/API_REGISTRY.md` (`v2.4.0`), `plans/261217-staff-report-customer-violation/plan.md`.
+- Required human decision: Approve `CONTEXT.md` via `/sdd-review`.
 
 ## Human Final Review
 - Status: APPROVED
-- Decision: Approved CONTEXT.md for Phase 4 (feat-005-reception-barber-realtime) including all 5 assumptions (SignalR query-string JWT, IMemoryCache cron alert deduplication, Web Audio API bell chime, Admin branch selector on Reception, Phase 5 placeholder for Collect & Complete).
+- Decision: Phê duyệt đồng bộ v2.2.0 (REC-01..08, ADM-17..20, HUB-01, ghép plan báo cáo khách vi phạm STAFF_REPORT).
 - Reviewer: Nam, Human Director
-- Reviewed at: 2026-12-09T13:18:04+07:00
-- Follow-up: Generate SPEC.md (/sdd-spec --feature=feat-005-reception-barber-realtime).
+- Reviewed at: 2026-12-17T14:20:15+07:00
+- Follow-up: Duyệt đồng bộ SPEC.md, PLAN.md và TASKS.md của feature.

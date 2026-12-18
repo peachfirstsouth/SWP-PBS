@@ -1,10 +1,10 @@
 # PLAN.md — `feat-008-reports-leaderboard` (Phase 7: 2-Tier Reports, Barber Retention Rate & Leaderboard)
 
 > **Feature Slug:** `feat-008-reports-leaderboard`
-> **Spec Reference:** `.sdd/features/feat-008-reports-leaderboard/SPEC.md` (`v2.1.0` — `APPROVED & LOCKED`)
+> **Spec Reference:** `.sdd/features/feat-008-reports-leaderboard/SPEC.md` (`v2.2.0` — `DRAFT — PENDING HUMAN REVIEW`)
 > **Architecture Profile:** `.sdd/architecture-profile.md` (`v1.0.0` — `APPROVED`)
-> **Status:** `APPROVED`
-> **Updated At:** 2026-12-13
+> **Status:** `DRAFT (PENDING HUMAN REVIEW)`
+> **Updated At:** 2026-12-17
 > **Downstream Impact:** `TASKS.md` has been regenerated as `v2.1.0 DRAFT (PENDING HUMAN REVIEW)` aligned with `BUSINESS_SPEC_V4.3.md`, `API_REGISTRY.md` `v2.1.0`, and Ponytail lite-code maintainability.
 
 ---
@@ -13,7 +13,7 @@
 
 - **BE:** `.NET 8 LTS` (`pbs-be/Pbs.Api`), EF Core (`AsNoTracking()`, server-side SQL aggregation, 0-JOIN `Payments` query for `cashflow`), Response Compression (Gzip/Brotli), `PolicyService`, `xUnit` (`Pbs.Tests/Phase7Tests.cs` — 1 focused test per non-trivial rule).
 - **FE:** React 19 + TypeScript + Vite (`pbs-fe`), pure CSS Modules ("The Dark Room", `lining-nums tabular-nums`), TanStack Query, **Ponytail** (~400 lines/file, smallest complete change, zero unnecessary wrappers/abstractions, explicit validation & error handling).
-- **DB:** Existing `HalloBarberDb` (Phase 0 `feat-001` v2.1.0 — 29 tables, 27 `PolicySettings`, zero schema changes in Phase 7).
+- **DB:** Existing `PhantomBarberDb` (Phase 0 `feat-001` v2.1.0 — 29 tables, 27 `PolicySettings`, zero schema changes in Phase 7).
 - **Verified Commands (`ENG-03`):** `dotnet build pbs-be/Pbs.sln`, `dotnet test pbs-be/Pbs.sln`, `npm run lint`, `npx tsc --noEmit`, `npm run build` (`pbs-fe`).
 
 ---
@@ -22,12 +22,12 @@
 
 | Component | Layer / Role | Responsibility | File Path |
 | :--- | :--- | :--- | :--- |
-| Reports DTOs | BE Feature Slice | Flat DTO records for `RPT-01` (`dashboard`, `cashflow`, `revenue`, `productivity` with `retentionRate`/`uniqueCustomers`/`returningCustomers`, `ManagementLeaderboardRowDto`) & `RPT-02` (`BarberCommissionsDto`, commission-free `BarberLeaderboardRowDto`) | `pbs-be/Pbs.Api/Features/Reports/ReportDtos.cs` |
-| Reports Service | BE Feature Slice | `GetManagementReportAsync` (`RPT-01`) & `GetBarberReportAsync` (`RPT-02`), 365-day date range guard, 3 fixed time axes, `Orders.Status == 'COMPLETED'` revenue filter, `retentionRate` aggregation, branch isolation | `pbs-be/Pbs.Api/Features/Reports/ReportService.cs` |
+| Reports DTOs | BE Feature Slice | Flat DTO records for `RPT-01` (`dashboard`, `cashflow`, `revenue`, `revenue-detail`, `payroll` [`PayrollDto`/`PayrollPersonDto`/`PayrollShiftDto`/`PayrollCommissionDto`], `productivity` with `retentionRate`, `ManagementLeaderboardRowDto`) & `RPT-02` | `pbs-be/Pbs.Api/Features/Reports/ReportDtos.cs` |
+| Reports Service | BE Feature Slice | `GetManagementReportAsync` (`RPT-01`: 7 report types incl. `revenue-detail` & `payroll`) & `GetBarberReportAsync` (`RPT-02`), 365-day guard, 3 fixed time axes, branch isolation | `pbs-be/Pbs.Api/Features/Reports/ReportService.cs` |
 | Reports Controller | BE Feature Slice | Thin controller with `// API_ID: RPT-01` (`[Authorize(Roles = "BRANCH_MANAGER,ADMIN")]`) & `// API_ID: RPT-02` (`[Authorize(Roles = "BARBER")]`) | `pbs-be/Pbs.Api/Features/Reports/ReportsController.cs` |
 | Host DI & Tests | BE Host + xUnit | Register `ReportService` in `Program.cs`; `Phase7Tests.cs` (`AC-01..AC-04`) | `pbs-be/Pbs.Api/Program.cs`<br>`pbs-be/Pbs.Tests/Phase7Tests.cs` |
 | FE API Layer | FE API Boundary | Types + `reportsApi` (`// API_ID: RPT-01`, `RPT-02`) | `pbs-fe/src/types/reports.ts`<br>`pbs-fe/src/api/reports.api.ts` |
-| FE Report Pages | FE Feature UI + Nav | `/console/dashboard`, `/console/reports/cashflow`, `/console/reports/revenue`, `/console/reports/productivity` (with `retentionRate` `%` column + time-axis caption), `/console/leaderboard`, `/console/barber/commissions` (~400 lines/file) | `pbs-fe/src/features/reports/DashboardPage.tsx`<br>`pbs-fe/src/features/reports/ReportsPages.tsx`<br>`pbs-fe/src/features/reports/LeaderboardAndCommissionsPages.tsx`<br>`pbs-fe/src/features/reports/ReportsPages.module.css`<br>`pbs-fe/src/router.tsx`<br>`pbs-fe/src/layouts/Layouts.tsx` |
+| FE Report Pages & Excel Exports | FE Feature UI + Nav | `/console/dashboard`, `/console/reports/cashflow`, `/console/reports/revenue` (+ `useRevenueExport.ts` 3-sheet Excel), `/console/reports/productivity` (+ `usePayrollExport.ts` 4-sheet Excel from `plans/261217-bang-luong-excel`), `/console/leaderboard`, `/console/barber/commissions` | `pbs-fe/src/features/reports/DashboardPage.tsx`<br>`pbs-fe/src/features/reports/ReportsPages.tsx`<br>`pbs-fe/src/features/reports/useRevenueExport.ts`<br>`pbs-fe/src/features/reports/usePayrollExport.ts`<br>`pbs-fe/src/features/reports/LeaderboardAndCommissionsPages.tsx`<br>`pbs-fe/src/features/reports/ReportsPages.module.css`<br>`pbs-fe/src/router.tsx`<br>`pbs-fe/src/layouts/Layouts.tsx` |
 
 ---
 
@@ -62,15 +62,14 @@ BARBER -> GET /api/v1/reports/barber?type=...&from=&to= (RPT-02)
 
 ## AI Agent Recommendation
 - Status: PENDING HUMAN REVIEW
-- Scope: `.sdd/features/feat-008-reports-leaderboard/PLAN.md` (`v2.1.0`, `DRAFT`)
-- Recommendation: Approve `PLAN.md` `v2.1.0` alongside `SPEC.md` `v2.1.0` and `TASKS.md` `v2.1.0`.
-- Evidence: `.sdd/features/feat-008-reports-leaderboard/SPEC.md` (`v2.1.0 DRAFT`), `docs/API_REGISTRY.md` (`v2.1.0` — `RPT-01..02`).
-- Risks and assumptions: Separate DTOs + 365-day guard + `Orders.Status == 'COMPLETED'` filter prevent leakage, runaway queries, and revenue inflation.
-- Required human decision: Approve `PLAN.md` (`v2.1.0`) via `/sdd-review`.
+- Scope: `.sdd/features/feat-008-reports-leaderboard/PLAN.md` (`v2.2.0` — Merged `plans/261217-bang-luong-excel/`, `type=payroll` & `type=revenue-detail`)
+- Recommendation: Human Director approve `PLAN.md` `v2.2.0`.
+- Evidence: `pbs-be/Pbs.Api/Features/Reports/`, `pbs-fe/src/features/reports/{usePayrollExport,useRevenueExport}.ts`, `plans/261217-bang-luong-excel/plan.md`.
+- Required human decision: Approve `PLAN.md` `v2.2.0` via `/sdd-review`.
 
 ## Human Final Review
 - Status: APPROVED
-- Decision: Đã duyệt `PLAN.md` `v2.1.0` cho Phase 7 (`feat-008-reports-leaderboard`).
+- Decision: Phê duyệt đồng bộ v2.2.0 (RPT-01..02, ghép plan bảng lương Excel 4 sheet & xuất doanh thu 3 sheet).
 - Reviewer: Nam, Human Director
-- Reviewed at: 2026-12-13T23:00:26+07:00
-- Follow-up: Duyệt `TASKS.md` `v2.1.0` và thực thi `TASK-001..TASK-004`.
+- Reviewed at: 2026-12-17T14:20:15+07:00
+- Follow-up: Dùng PLAN.md đã duyệt để đối chiếu TASKS.md và mã nguồn.

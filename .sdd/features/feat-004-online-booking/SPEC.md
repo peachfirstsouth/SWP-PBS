@@ -1,12 +1,12 @@
-# SPEC.md — `feat-004-online-booking` (Phase 3: Online Booking, 20m Pre-slotting, Slot Hold, Lounge Pre-order & Chemical Safety — API v2.1)
+# SPEC.md — `feat-004-online-booking` (Phase 3: Online Booking, 20m Pre-slotting, Staff Phone Booking, Lounge Pre-order & Chemical Safety — API v2.4)
 
 > **Feature Slug:** `feat-004-online-booking`
-> **Version:** `2.1.0` (SemVer — Minor Feature Upgrade over `v2.0.0`)
-> **Status:** `APPROVED & LOCKED`
-> **Spec Depth:** `Formal` (All 8 mandatory sections + State Diagram — Risk High × Complexity High: single-query-per-day RAM 20-minute Pre-slotting with `IMemoryCache` 5m temporary slot holds `BOOK-06`, merged Guest/Customer endpoints `BOOK-01..06`, Lounge Pre-order `Orders(PREORDER_PENDING)` with 18+ age gate & caps, Chemical Safety Alert & Customer allergy persistence, Fast-Track Returning Customer, strict rate limiting + Turnstile 15s timeout outside DB Tx + HttpOnly Cookie, and automatic 90-day violation / 30-day lockout)
+> **Version:** `3.0.0` (SemVer — Major Breaking Change: removed `BOOK-06` slot hold & `holdToken`/`excludeHoldToken`; added `STAFF` phone booking `Source='PHONE'`; removed Guest duration/`MASTER`/open-booking/30d-free-cancel caps & auto-lockout; fixed `LATE_CANCEL` snake_case)
+> **Status:** `DRAFT`
+> **Spec Depth:** `Formal` (All 8 mandatory sections + State Diagram — `BOOK-01..05`, single-query-per-day RAM 20m Pre-slotting for specific barbers / open feasible slots for unassigned, Guest + Customer + Staff Phone booking, Lounge Pre-order 18+, Chemical Safety, Fast-Track, and `LATE_CANCEL` violation recording without auto-lockout)
 > **Architecture Profile:** `.sdd/architecture-profile.md` (`v1.0.0` — `APPROVED` on `2026-12-09T00:33:13+07:00`)
-> **Context Reference:** `.sdd/features/feat-004-online-booking/CONTEXT.md` (`APPROVED`)
-> **Single Source of Truth:** `docs/BUSINESS_SPEC_V4.3.md` (29 tables, 27 `PolicySettings`, §3.1–§3.3, §3.7–§3.9, §3.13–§3.14, §4.1, §10, §11), `docs/API_REGISTRY.md` (`v2.1.0` — `68` REST + `1` Hub; `BOOK-01..06`), `docs/FRONTEND_STANDARDS.md` (§6.1, §7.5), `docs/IMPLEMENTATION_PLAN.md` (Phase 3)
+> **Context Reference:** `.sdd/features/feat-004-online-booking/CONTEXT.md` (`DRAFT — PENDING HUMAN REVIEW`)
+> **Single Source of Truth:** `docs/BUSINESS_SPEC_V4.3.md`, `docs/API_REGISTRY.md` (`v2.4.0` — `BOOK-01..05`), `pbs-be/sql/09_booking_source_phone.sql`, `10_remove_slot_hold.sql`, `13_remove_unused_policies.sql`, `plans/261217-staff-report-customer-violation/`
 
 ---
 
@@ -23,25 +23,23 @@
 ## 1. Context & Goal
 
 ### 1.1. Objective
-Implement the complete Phase 3 Online Booking engine on **API v2.1** (`BOOK-01..06` — **6 endpoints**) across `pbs-be/Pbs.Api` (`Features/Bookings/`) and `pbs-fe` (`/book`, `/lookup`, `/account/bookings`, `/account/bookings/:id`), including:
-- Single-query-per-day RAM 20-minute Pre-slotting anti-fragmentation deducting active 5-minute `IMemoryCache` slot holds (`BOOK-01`, `BOOK-06`).
-- 1–3 seat group booking with optional Lounge Pre-order (Cocktail 18+ / Mocktail & Coffee / Bánh nhẹ) without early stock deduction (`BOOK-02`).
+Implement and maintain the Phase 3 Online Booking engine on **API v2.4** (`BOOK-01..05` — **5 endpoints**, `BOOK-06` removed in `v2.3.0`) across `pbs-be/Pbs.Api` (`Features/Bookings/`) and `pbs-fe` (`/book`, `/lookup`, `/account/bookings`, `/account/bookings/:id`), including:
+- Single-query-per-day RAM 20-minute Pre-slotting (`MIN_SLOT_GAP_MINUTES = 40` for specific-barber seats; all feasible slots open for `barberId = null`, zero slot-hold cache) (`BOOK-01`).
+- 1–3 seat group booking for `Guest`, `CUSTOMER`, and `STAFF` phone callers (`BookingSource = 'PHONE'`), with optional Lounge Pre-order (Cocktail 18+ / Mocktail & Coffee / Bánh nhẹ) without early stock deduction (`BOOK-02`).
 - Chemical Safety Alert & Customer allergy persistence (`Customers.AllergyTags`/`AllergyNote`, `Bookings.ChemicalAlertAck`) (`BOOK-02`).
 - Fast-Track Returning Customer auto-fill from `AUTH-06` and category-panel `←` / `→` browsing on `/book` (`FRONTEND_STANDARDS.md` §6.1, §7.5).
-- Merged Guest/Customer retrieval (`BOOK-03`, `BOOK-04`) and self-service `CANCEL`/`RESCHEDULE` (`BOOK-05`) with pre-order lifecycle sync and automatic 90-day violation / 30-day lockout enforcement.
+- Merged Guest/Customer retrieval (`BOOK-03`, `BOOK-04`) and self-service `CANCEL`/`RESCHEDULE` (`BOOK-05`) with pre-order lifecycle sync and `LATE_CANCEL` violation recording (no auto-lockout).
 
-### 1.2. State Diagram (Phase 3 Online Booking + Pre-order + Slot Hold Subset)
+### 1.2. State Diagram (Phase 3 Online & Phone Booking + Pre-order Subset)
 
 ```mermaid
 stateDiagram-v2
-    [*] --> SLOT_HELD_5M: BOOK-06 HOLD (IMemoryCache TTL=5m)
-    SLOT_HELD_5M --> [*]: BOOK-06 RELEASE or TTL 5m expired
-    SLOT_HELD_5M --> PENDING_CONFIRMATION: BOOK-02 Guest/New Customer (consumes holdToken, optional Order PREORDER_PENDING)
-    SLOT_HELD_5M --> CONFIRMED: BOOK-02 Regular Customer, REQUIRE_CONFIRM=false (Hard Lock, optional Order PREORDER_PENDING)
+    [*] --> PENDING_CONFIRMATION: BOOK-02 Guest / New or Violated Customer (optional Order PREORDER_PENDING)
+    [*] --> CONFIRMED: BOOK-02 Regular Customer (REQUIRE_CONFIRM=false) OR STAFF Phone Booking (Source=PHONE)
     PENDING_CONFIRMATION --> CANCELLED: BOOK-05 CANCEL (0 violation; auto-cancels preOrder, 0 stock deduct)
     CONFIRMED --> CONFIRMED: BOOK-05 Customer RESCHEDULE >= 120m, <= 2x (preserves preOrder)
-    CONFIRMED --> CANCELLED: BOOK-05 CANCEL >= 120m (free <=3/30d; 4th+=AbuseCancel; auto-cancels preOrder)
-    CONFIRMED --> CANCELLED: BOOK-05 CANCEL < 120m (LateCancel; >=2 in 90d -> 30d lockout; auto-cancels preOrder)
+    CONFIRMED --> CANCELLED: BOOK-05 CANCEL >= 120m (free, no 30d cap; auto-cancels preOrder)
+    CONFIRMED --> CANCELLED: BOOK-05 CANCEL < 120m (LATE_CANCEL violation, no auto-lock; auto-cancels preOrder)
 ```
 
 ---
@@ -58,29 +56,19 @@ stateDiagram-v2
 
 ## 3. Functional Requirements (EARS Notation)
 
-### 3.1. Single-Query-Per-Day 20-Minute Pre-slotting & 5m Temporary Slot Hold (`BOOK-01`, `BOOK-06`)
-- **REQ-001 (Event-driven):** WHEN a client calls `POST /api/v1/bookings/slots` (`BOOK-01`, `"booking-strict"` rate limiter) with `branchId`, `date`, `seats[]` (`1..MAX_GROUP_SIZE`, each having `serviceIds[]` and optional `barberId`), and optional `excludeHoldToken`, the system SHALL load the branch, closures, shifts/schedules, eligible working barbers, `BarberServices`, and that day's hard-locked bookings (`CONFIRMED`, `CHECKED_IN`, `IN_PROGRESS`) in **a single batch query per day (zero N+1 queries per tick)** using `AsNoTracking()`, merge active `IMemoryCache` slot holds for `(branchId, date)` (excluding `excludeHoldToken` if caller is refreshing their own hold), and compute on RAM all 20-minute grid timestamps (`:00`, `:20`, `:40`) within `[Branch.OpenTime, Branch.CloseTime]` marked `available` or `disabled` (with reason), enforcing `BranchClosures` date ranges (`ClosureDate <= date <= ClosureEndDate`), `MIN_BOOKING_LEAD_MINS` (`30m`), `MAX_ADVANCE_BOOKING_DAYS` (`14d`), and shift windows (never crossing lunch breaks).
-- **REQ-002 (Ubiquitous):** `SlotCalculator` SHALL enforce Pre-slotting anti-fragmentation on RAM: for any candidate `[T_start, T_start + D)` on a barber's shift segment, both leading gap (from previous hard-locked booking/hold end or shift start) and trailing gap (to next hard-locked booking/hold start or shift end) SHALL be `0` OR `>= MIN_SLOT_GAP_MINUTES` (`40m`), EXCEPT when `D == SLOT_BASE_UNIT_MINUTES` (`20m`), which may fill an exact `20m` gap.
-- **REQ-003 (Event-driven):** WHEN `seats` includes `barberId = NULL` (*"Để tiệm sắp xếp"*), `BOOK-01` SHALL mark `T_start` available only if every 20-minute block in `[T_start, T_start + D)` has enough eligible working barbers (matching `BarberServices`, excluding barbers occupied by hard-locked bookings, active `IMemoryCache` holds, or other seats in the same request) and at least `N_unassigned` eligible barbers satisfy anti-fragmentation at `T_start`.
-- **REQ-004 (Event-driven — `BOOK-06`):** WHEN a `Guest` or `CUSTOMER` calls `POST /api/v1/bookings/slot-holds` (`BOOK-06`, `"booking-strict"` rate limiter):
-  - **`action == "HOLD"`:** validate `branchId`, `startAt`, `seats[]` (same rules as `BOOK-01`, including Guest `<= 60m` / no `MASTER`), verify availability via `SlotCalculator` (accounting for other active holds), store a hold entry in `IMemoryCache` keyed by `holdToken` with absolute TTL = `SLOT_HOLD_MINUTES` (`5` minutes from `PolicySettings`) plus a branch-date index, and return `{ holdToken, expiresAt }`. (If caller passes a prior `holdToken`, release it first so 1 session holds at most 1 slot.)
-  - **`action == "RELEASE"`:** remove the matching `holdToken` from `IMemoryCache` immediately (idempotent `200` if already expired/missing).
-- **REQ-005 (Unwanted):** IF `BOOK-01` or `BOOK-06` exceeds rate limits, receives an inactive/unknown `branchId`, closed date, out-of-range date, invalid `seats.Count` (`< 1` or `> MAX_GROUP_SIZE`), duplicate `barberId`, unknown `action` on `BOOK-06`, unavailable slot on `BOOK-06 HOLD`, or Guest `D > 60m` / `MASTER` barber, THEN return HTTP `429` (`RATE_LIMITED`), `400` (`VALIDATION_ERROR` / `GUEST_DURATION_EXCEEDED` / `GUEST_MASTER_BARBER_FORBIDDEN` / `BRANCH_CLOSED`), `404` (`BRANCH_NOT_FOUND`), or `409` (`SLOT_UNAVAILABLE`).
+### 3.1. Single-Query-Per-Day 20-Minute Pre-slotting (`BOOK-01`; `BOOK-06` Removed)
+- **REQ-001 (Event-driven):** WHEN a client calls `POST /api/v1/bookings/slots` (`BOOK-01`, `"booking-strict"` rate limiter) with `branchId`, `date`, and `seats[]` (`1..MAX_GROUP_SIZE`, each having `serviceIds[]` and optional `barberId`), the system SHALL load the branch, closures, shifts/schedules, eligible working barbers, `BarberServices`, and that day's hard-locked bookings (`CONFIRMED`, `CHECKED_IN`, `IN_PROGRESS`) in **a single batch query per day (zero N+1 queries per tick)** using `AsNoTracking()`, and compute on RAM all 20-minute grid timestamps (`:00`, `:20`, `:40`) within `[Branch.OpenTime, Branch.CloseTime]` (deducting only persisted bookings, zero temporary slot-hold cache), enforcing `BranchClosures` date ranges, `MIN_BOOKING_LEAD_MINS` (`30m`), `MAX_ADVANCE_BOOKING_DAYS` (`14d`), and shift windows.
+- **REQ-002 (Ubiquitous):** `SlotCalculator` SHALL enforce Pre-slotting anti-fragmentation (`MIN_SLOT_GAP_MINUTES = 40`, exact `20m` gap exception) **only for seats targeting a specific barber (`barberId != null`)**.
+- **REQ-003 (Event-driven):** WHEN `seats` includes `barberId = NULL` (*"Để tiệm sắp xếp"*), `BOOK-01` SHALL open **all feasible slots** where every 20-minute block in `[T_start, T_start + D)` has enough eligible working barbers (without applying Pre-slotting). Both `Guest` and `Customer` may select all active services and all barbers (including `MASTER`).
+- **REQ-004 (Removed in `v3.0.0`):** `BOOK-06` (`POST /api/v1/bookings/slot-holds`) and `SLOT_HOLD_MINUTES` are permanently removed (`API_REGISTRY.md` `v2.3.0`, migration `10_remove_slot_hold.sql`).
+- **REQ-005 (Unwanted):** IF `BOOK-01` exceeds rate limits, receives an inactive/unknown `branchId`, closed date, out-of-range date, invalid `seats.Count` (`< 1` or `> MAX_GROUP_SIZE`), or duplicate `barberId`, THEN return HTTP `429` (`RATE_LIMITED`), `400` (`VALIDATION_ERROR` / `BRANCH_CLOSED`), or `404` (`BRANCH_NOT_FOUND`).
 
-### 3.2. Merged Booking Creation with Lounge Pre-order & Chemical Safety (`BOOK-02`)
-- **REQ-006 (Event-driven — Guest & Customer Core):** WHEN an unauthenticated `Guest` or authenticated `CUSTOMER` calls `POST /api/v1/bookings` (`BOOK-02`, `"booking-strict"` for Guest) with `branchId`, `startAt`, `seats[]` (`1..3`), optional `holdToken`, optional `refreshments[]`, `confirmAge18`, `allergyTags`, `allergyNote`, `chemicalAlertAck`:
-  1. **Guest Pre-Tx Gate (strictly outside DB Tx):** verify empty `honeypot`, sliding-window caps (`<= 3/15m` and `<= 5/day` per IP and `X-Device-Fingerprint`), and Turnstile via named `HttpClient("Turnstile")` (`15s` hard timeout).
-  2. **Inside 1 EF Core DB Transaction:**
-     - **Guest:** verify existing `pbs_guest_token` cookie has no open booking; resolve/create `Customers (UserId = NULL)` by phone; verify not blocked (`BlockedUntilAt > NOW`) and `0` open bookings/groups chain-wide; verify Guest `<= 60m` & no `MASTER`.
-     - **Customer:** verify `Role == "CUSTOMER"`, `BlockedUntilAt <= NOW` or null, no time overlap chain-wide, and open booking/group caps (`NEW_CUSTOMER_MAX_OPEN = 1` or `MAX_OPEN_BOOKINGS_PER_DAY = 2` & `MAX_TOTAL_OPEN_BOOKINGS = 3`).
-     - **Slot Verification:** run `SlotCalculator` (excluding caller's valid `holdToken` from other holds) to confirm slot & capacity availability.
-     - **Chemical Safety (§3.9):** if `allergyTags` or `allergyNote` is provided, persist `Customers.AllergyTags` (`<= 200` chars) and `Customers.AllergyNote` (`<= 300` chars). Determine effective allergies (from request or existing `Customers` record). IF any selected service has `Services.HasChemical == true` AND customer has non-empty `AllergyTags` or `AllergyNote`, THEN require `chemicalAlertAck == true` (otherwise reject `400 CHEMICAL_ALERT_ACK_REQUIRED`) and persist `Bookings.ChemicalAlertAck = true`.
-     - **Lounge Pre-order (§3.8):** IF `refreshments` is non-empty:
-       - Validate every `productId` has `Products.IsActive == true`, `Products.IsPreorderable == true`, and `BranchInventories.StockQuantity >= quantity` at `branchId` (read check only — **MUST NOT deduct `BranchInventories.StockQuantity`**).
-       - Validate total item count `SUM(quantity) <= MAX_LOUNGE_ITEMS_PER_BOOKING` (`5`).
-       - Validate total items with `Products.RequiresAge18 == true` satisfy `SUM(cocktailQty) <= seats.Count * MAX_COCKTAILS_PER_GUEST` (`2` per guest); IF `cocktailQty > 0`, require `confirmAge18 == true` (otherwise reject `400 AGE_18_CONFIRMATION_REQUIRED`).
-       - Create 1 `Orders` row (`BookingId = primaryBooking.BookingId`, `BranchId`, `CustomerId`, `StaffUserId = NULL`, `Status = 'PREORDER_PENDING'`, `Age18Confirmed = confirmAge18`, `Subtotal`, `DiscountAmount = 0`, `FinalAmount = Subtotal`) + `OrderItems` (`UnitPrice = Products.UnitPrice`, `UnitCost = Products.CostPrice`, `PrepNote <= 200` chars).
-     - **Booking Persistence:** assign `Status = 'CONFIRMED'` (`ConfirmedAt = NOW`) only for regular `CUSTOMER` (`CompletedBookingCount >= 1` & `0` active violations in 90d) when `REQUIRE_CONFIRM_FOR_CUSTOMERS == false`, else `PENDING_CONFIRMATION`. Persist `N` `Bookings` + `BookingServices` snapshots, commit, release `holdToken` from `IMemoryCache`, set `pbs_guest_token` cookie for Guest, and return bookings + `preOrder` summary **omitting `BarberNote`**.
+### 3.2. Unified Booking Creation: Guest, Customer & Staff Phone (`BOOK-02`)
+- **REQ-006 (Event-driven):** WHEN `Guest`, `CUSTOMER`, or `STAFF` calls `POST /api/v1/bookings` (`BOOK-02`) with `branchId`, `startAt`, `seats[]` (`1..3`), optional `refreshments[]`, `confirmAge18`, `allergyTags`, `allergyNote`, `chemicalAlertAck`:
+  1. **Staff Phone Booking (`BookingSource = 'PHONE'`):** Forces `BranchId = currentUser.BranchId`, bypasses Turnstile, rate-limit, `CUSTOMER_BLOCKED`, and `GuestCookie`, and creates bookings directly in `CONFIRMED` (`ConfirmedAt = NOW`).
+  2. **Guest Self-Booking:** Enforces Honeypot, sliding-window rate limit, and Turnstile (`HttpClient("Turnstile")` `15s` timeout outside DB Tx); rejects if `Customers.BlockedUntilAt > NOW` (`403 CUSTOMER_BLOCKED`); creates bookings in `PENDING_CONFIRMATION` and sets `pbs_guest_token` cookie.
+  3. **Customer Self-Booking:** Rejects if `Customers.BlockedUntilAt > NOW` (`403 CUSTOMER_BLOCKED`) or overlapping time for same `CustomerId` (`409 BOOKING_TIME_OVERLAP`); no open-booking cap; regular customer (`>= 1 COMPLETED` & `0` active violations in 90d) enters `CONFIRMED` directly when `REQUIRE_CONFIRM_FOR_CUSTOMERS == false`, else `PENDING_CONFIRMATION`.
+  4. **Slot, Chemical Safety & Lounge Pre-order:** Inside 1 EF Core DB Transaction, re-verifies `SlotCalculator`, persists `Customers.AllergyTags`/`AllergyNote` & enforces `ChemicalAlertAck` when `HasChemical == 1`, validates & inserts `Orders(PREORDER_PENDING, StaffUserId = NULL)` + `OrderItems(PrepNote)` (read-only stock check, `confirmAge18`, `MAX_COCKTAILS_PER_GUEST`, `MAX_LOUNGE_ITEMS_PER_BOOKING`, **0 stock deduction**), and omits `BarberNote`.
 - **REQ-007 (Unwanted):** IF `BOOK-02` fails honeypot/Turnstile, exceeds rate limits, is called by non-`CUSTOMER` JWT, finds `BlockedUntilAt > NOW`, fails chemical ack or 18+ age confirmation, exceeds `MAX_COCKTAILS_PER_GUEST` or `MAX_LOUNGE_ITEMS_PER_BOOKING`, picks non-preorderable/out-of-stock Lounge item, finds time overlap / open-booking cap / unavailable slot, THEN roll back and return HTTP `400` (`CAPTCHA_INVALID` / `GUEST_DURATION_EXCEEDED` / `GUEST_MASTER_BARBER_FORBIDDEN` / `CHEMICAL_ALERT_ACK_REQUIRED` / `AGE_18_CONFIRMATION_REQUIRED` / `LOUNGE_LIMIT_EXCEEDED` / `PRODUCT_NOT_PREORDERABLE`), `403` (`CUSTOMER_BLOCKED` / `FORBIDDEN`), `409` (`BOOKING_TIME_OVERLAP` / `OPEN_BOOKING_LIMIT_EXCEEDED` / `SLOT_UNAVAILABLE` / `INSUFFICIENT_STOCK`), `429` (`RATE_LIMITED` / `RATE_LIMIT_EXCEEDED`), or `504` (`EXTERNAL_SERVICE_TIMEOUT`).
 
 ### 3.3. Merged Self-Retrieval & Guest Lookup (`BOOK-03`, `BOOK-04`)
@@ -93,10 +81,8 @@ stateDiagram-v2
 
 ### 3.4. Unified Self-Service `CANCEL` & `RESCHEDULE` with Pre-order Sync (`BOOK-05`)
 - **REQ-011 (Event-driven):** WHEN a `Guest` (valid `pbs_guest_token` cookie) or `CUSTOMER` calls `PATCH /api/v1/bookings/me/{bookingId}` (`BOOK-05`) with `action == "CANCEL"` and optional `cancelReasonId`, verify ownership and `Status IN ('PENDING_CONFIRMATION', 'CONFIRMED')` inside 1 DB Transaction, set `Status = 'CANCELLED'`, `CancelledAt = NOW`, `CancelReasonId`, AND **if an attached `Orders` row exists with `Status IN ('PREORDER_PENDING', 'LOUNGE_SERVED')`, automatically set `Orders.Status = 'CANCELLED'` without touching `BranchInventories`**:
-  - `PENDING_CONFIRMATION`: `0` violations.
-  - `CONFIRMED` and `StartAt - NOW >= FREE_CANCEL_MINUTES (120m)`: if free cancellations from `CONFIRMED` in last 30d `< MAX_FREE_CANCELS_30D (3)`, `0` violations; else insert `Violations (ViolationType = 'AbuseCancel')`.
-  - `CONFIRMED` and `StartAt - NOW < FREE_CANCEL_MINUTES (120m)`: insert `Violations (ViolationType = 'LateCancel')`.
-  - Recount unexcused violations within `VIOLATION_WINDOW_DAYS (90d)`; IF `>= BLOCK_VIOLATION_THRESHOLD (2)`, set `Customers.BlockedUntilAt = NOW + BLOCK_DURATION_DAYS (30d)`.
+  - `PENDING_CONFIRMATION` and `CONFIRMED >= FREE_CANCEL_MINUTES (120m)`: `0` violations (no 30-day free-cancel cap).
+  - `CONFIRMED` and `StartAt - NOW < FREE_CANCEL_MINUTES (120m)`: insert `Violations (ViolationType = 'LATE_CANCEL')` (UPPER_SNAKE_CASE matching `CK_Violations_Type`; **no automatic lockout** — Admin reviews & locks manually).
 - **REQ-012 (Event-driven):** WHEN an authenticated `CUSTOMER` calls `PATCH /api/v1/bookings/me/{bookingId}` (`BOOK-05`) with `action == "RESCHEDULE"`, `startAt`, and optional `barberId`, verify inside 1 DB Transaction: owned by `CustomerId`, `Status IN ('PENDING_CONFIRMATION', 'CONFIRMED')`, `StartAt - NOW >= FREE_CANCEL_MINUTES (120m)`, `RescheduleCount < MAX_RESCHEDULES_PER_BOOKING (2)`, no time overlap, and `SlotCalculator` confirms the new slot in the same `BranchId`. Update `StartAt`, `EndAt`, `BarberId`, increment `RescheduleCount`, preserve `BookingServices.UnitPrice`, record `RescheduledByUserId`/`RescheduledAt`, and **preserve any attached `Orders` pre-order unchanged**.
 - **REQ-013 (Unwanted):** IF `BOOK-05` receives unknown `action`, Guest sends `RESCHEDULE`, missing/mismatched cookie/JWT, `< 120m` reschedule, `>= 2` reschedules, invalid status, or unavailable slot, THEN return HTTP `400` (`VALIDATION_ERROR` / `RESCHEDULE_TOO_LATE`), `401` (`GUEST_COOKIE_REQUIRED` / `UNAUTHORIZED`), `403` (`FORBIDDEN`), `404` (`BOOKING_NOT_FOUND`), or `409` (`RESCHEDULE_LIMIT_EXCEEDED` / `SLOT_UNAVAILABLE` / `BOOKING_TIME_OVERLAP` / `BOOKING_CANNOT_BE_CANCELLED`).
 
@@ -171,6 +157,14 @@ stateDiagram-v2
 
 ## Changelog
 
+### v3.0.0 (2026-12-17)
+- **Breaking API & Business Sync (`API_REGISTRY.md` `v2.4.0` + `plans/261217-staff-report-customer-violation` Phase 1):**
+  - Removed `BOOK-06` (`POST /api/v1/bookings/slot-holds`), `excludeHoldToken`, `holdToken`, `SlotHoldStore`, and `SLOT_HOLD_MINUTES` (`v2.3.0`, migration `10`).
+  - Added `STAFF` phone booking (`BookingSource = 'PHONE'`, migration `09`) on `BOOK-02` entering `CONFIRMED` directly, forced to Staff's branch, bypassing Turnstile/rate-limit/block check.
+  - Updated `BOOK-01`: Pre-slotting applies only when `barberId != null`; `barberId == null` opens all feasible slots; removed Guest `60m`/`MASTER` caps and open-booking caps (migration `13`).
+  - Updated `BOOK-05`: fixed `ViolationType = 'LATE_CANCEL'` (UPPER_SNAKE_CASE) and removed auto-lockout / 30d free-cancel cap.
+  - Migration plan: run migrations `09`, `10`, `13` on existing DB; FE removes hold timer. Rollback: restore `BOOK-06` & policy keys from backup if needed.
+
 ### v2.1.0 (2026-12-13)
 - **V4.3 / API v2.1 Alignment:** Added `BOOK-06` (`POST /api/v1/bookings/slot-holds`, `HOLD`/`RELEASE`, `IMemoryCache` TTL `SLOT_HOLD_MINUTES = 5`, `"booking-strict"` rate limit) and deducted active holds in `BOOK-01`.
 - **Lounge Pre-order & Chemical Safety:** Extended `BOOK-02` with `holdToken`, `refreshments[]` + `confirmAge18` (`MAX_COCKTAILS_PER_GUEST = 2`, `MAX_LOUNGE_ITEMS_PER_BOOKING = 5`, `Orders(PREORDER_PENDING)` without stock deduction), `allergyTags`/`allergyNote`/`chemicalAlertAck`; returned `preOrder` in `BOOK-03`/`04`; synced `preOrder` cancellation/preservation in `BOOK-05`.
@@ -186,14 +180,14 @@ stateDiagram-v2
 
 ## AI Agent Recommendation
 - Status: PENDING HUMAN REVIEW
-- Scope: `.sdd/features/feat-004-online-booking/SPEC.md` (`v2.1.0` — Phase 3 Online Booking)
-- Recommendation: Human Director duyệt và khóa `SPEC.md` `v2.1.0` cùng `PLAN.md` và `TASKS.md` `v2.1.0` để sẵn sàng triển khai Phase 3.
-- Evidence: `docs/BUSINESS_SPEC_V4.3.md` (29 tables, 27 `PolicySettings`), `docs/API_REGISTRY.md` (`v2.1.0`: `BOOK-01..06`), `docs/FRONTEND_STANDARDS.md` (§6.1, §7.5).
-- Required human decision: Phê duyệt `SPEC.md` `v2.1.0` (`APPROVED & LOCKED`).
+- Scope: `.sdd/features/feat-004-online-booking/SPEC.md` (`v3.0.0` — Synced `BOOK-01..05`, removed `BOOK-06`, added `STAFF` phone booking, `LATE_CANCEL` snake_case)
+- Recommendation: Human Director approve and lock `SPEC.md` `v3.0.0` along with `PLAN.md` & `TASKS.md` `v3.0.0`.
+- Evidence: `pbs-be/Pbs.Api/Features/Bookings/`, `docs/API_REGISTRY.md` (`v2.4.0`), `pbs-be/sql/09`, `10`, `13`, `plans/261217-staff-report-customer-violation/phase-01-fix-violation-type-codes.md`.
+- Required human decision: Approve `SPEC.md` `v3.0.0` via `/sdd-review`.
 
 ## Human Final Review
 - Status: APPROVED
-- Decision: Phê duyệt và khóa SPEC.md v2.1.0 (`feat-004-online-booking`: BOOK-01..06, Pre-slotting 20p RAM, Slot Hold 5p, Lounge Pre-order 18+, Chemical Safety Alert & Allergy Profile, Fast-Track, Cancel/Reschedule + vi phạm 90d/30d, FE /book panel ←/→, /lookup, /account/bookings*).
+- Decision: Phê duyệt đồng bộ v3.0.0 (BOOK-01..05, bỏ BOOK-06 slot hold, thêm đặt hộ tổng đài PHONE, chuẩn hóa LATE_CANCEL).
 - Reviewer: Nam, Human Director
-- Reviewed at: 2026-12-13T18:07:54+07:00
-- Follow-up: `/add-execute --feature=feat-004-online-booking`
+- Reviewed at: 2026-12-17T14:20:15+07:00
+- Follow-up: SPEC đã khóa APPROVED & LOCKED; dùng làm nguồn sự thật duy nhất cho PLAN/TASKS và kiểm định.
